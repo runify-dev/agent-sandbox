@@ -68,6 +68,19 @@ check "purge session" '"removed"' "$(curl -s -X DELETE "$B/v1/scopes/a/sessions/
 check "purged session data gone" "404" "$(code "$B/v1/files/a/deck.pptx?session=chatA" -H "$H")"
 check "other session untouched" 'abc' "$(curl -s "$B/v1/files/a/in.txt?session=chatB" -H "$H")"
 
+# read_file / edit_file
+printf 'def foo(x):\n    return x\n\nDEBUG = True\n' > /tmp/sbx-app.py
+curl -s -X PUT "$B/v1/files/a/src/app.py?session=chatE" -H "$H" --data-binary @/tmp/sbx-app.py >/dev/null
+check "read text view" '"content":"     1\tdef foo(x):' "$(curl -s "$B/v1/files/a/src/app.py?session=chatE&view=text" -H "$H")"
+check "read text total lines" '"total_lines":4' "$(curl -s "$B/v1/files/a/src/app.py?session=chatE&view=text&offset=2&limit=1" -H "$H")"
+r=$(curl -s -X PATCH "$B/v1/files/a/src/app.py?session=chatE" -H "$H" -d '{"edits":[{"old":"    return x\n","new":"    return x * 2\n"},{"old":"DEBUG = True","new":"DEBUG = False"}]}')
+check "edit returns diff" '+    return x * 2' "$r"
+check "edit replacements" '"replacements":2' "$r"
+check "container sees edit" 'DEBUG = False' "$(ex '{"scope":"a","session":"chatE","language":"bash","code":"cat src/app.py"}')"
+check "edited file owned by 1000" ' 1000 1000 ' "$(ex '{"scope":"a","session":"chatE","language":"bash","code":"ls -ln src"}')"
+check "edit not found -> 422" "422" "$(code -X PATCH "$B/v1/files/a/src/app.py?session=chatE" -H "$H" -d '{"edits":[{"old":"missing","new":"x"}]}')"
+check "purge edit session" '"removed"' "$(curl -s -X DELETE "$B/v1/scopes/a/sessions/chatE?purge=true" -H "$H")"
+
 # 安全
 check "scope b isolated from a" 'No such file' "$(ex '{"scope":"b","language":"bash","code":"cat /opt/workspace/hello.txt 2>&1; ls /opt"}')"
 ex '{"scope":"a","language":"bash","code":"ln -sf /etc/passwd leak; ln -sfn / rootlink; ln -sfn .. up; mkfifo fifo 2>/dev/null; true"}' >/dev/null
@@ -75,6 +88,9 @@ check "symlink to /etc/passwd blocked" "400" "$(code $B/v1/files/a/leak -H "$H")
 check "symlink to / blocked" "400" "$(code $B/v1/files/a/rootlink/etc/passwd -H "$H")"
 check "symlink .. blocked" "400" "$(code $B/v1/files/a/up/a/workspace -H "$H")"
 check "upload through symlink blocked" "400" "$(code -X PUT $B/v1/files/a/rootlink/tmp/pwn -H "$H" --data-binary x)"
+check "read text through symlink blocked" "400" "$(code "$B/v1/files/a/rootlink/etc/passwd?view=text" -H "$H")"
+check "edit through symlink blocked" "400" "$(code -X PATCH $B/v1/files/a/leak -H "$H" -d '{"edits":[{"old":"root","new":"x"}]}')"
+check "fifo not editable, no hang" "400" "$(code -m 5 -X PATCH $B/v1/files/a/fifo -H "$H" -d '{"edits":[{"old":"a","new":"b"}]}')"
 check "url ../ normalized" "404" "$(code -L --path-as-is $B/v1/files/a/../../etc/passwd -H "$H")"
 check "fifo not readable, no hang" "400" "$(code -m 5 $B/v1/files/a/fifo -H "$H")"
 check "network disabled" 'NETFAIL' "$(ex '{"scope":"a","language":"python","timeout":10,"code":"import urllib.request\ntry:\n  urllib.request.urlopen(\"http://1.1.1.1\", timeout=3)\n  print(\"NETOK\")\nexcept Exception:\n  print(\"NETFAIL\")"}')"

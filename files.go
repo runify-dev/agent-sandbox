@@ -35,6 +35,10 @@ func registerFileRoutes(mux *http.ServeMux, cfg *Config, m *Manager) {
 	mux.Handle("DELETE /v1/files/{scope}/{path...}", requireKey(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handleDeleteFile(m, w, r)
 	})))
+	// 按字符串替换修改文本文件，见 textfile.go
+	mux.Handle("PATCH /v1/files/{scope}/{path...}", requireKey(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleEdit(m, w, r)
+	})))
 }
 
 // fileTarget 是文件接口操作的目录和其中的相对路径
@@ -124,8 +128,18 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"path": filepath.ToSlash(rel), "size": n})
 }
 
-// handleDownload 路径是文件时返回文件内容（支持 Range），是目录时返回文件列表
+// handleDownload 路径是文件时返回文件内容（支持 Range），是目录时返回文件列表；
+// ?view=text 时返回带行号的文本，见 textfile.go
 func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("view") {
+	case "":
+	case "text":
+		handleReadText(m, w, r)
+		return
+	default:
+		writeError(w, http.StatusBadRequest, "view must be text")
+		return
+	}
 	t, ok := parseFileTarget(w, r)
 	if !ok {
 		return

@@ -121,12 +121,76 @@ SANDBOX_API_KEY=xxxxxxxxxxxxxxxx go run .
 | `GET` | `/v1/files/{scope}/{path}` | 下载。文件返回内容（支持 Range，可以断点续传、拖动视频进度）；目录返回 JSON 文件列表 |
 | `GET` | `/v1/files/{scope}/` | 列出根目录 |
 | `DELETE` | `/v1/files/{scope}/{path}` | 删除文件或整个目录 |
+| `GET` | `/v1/files/{scope}/{path}?view=text` | 带行号读取文本文件，见下方「文本读写」 |
+| `PATCH` | `/v1/files/{scope}/{path}` | 按字符串替换修改文本文件，见下方「文本读写」 |
 
 目录列表返回：
 
 ```json
 {"path": "videos", "entries": [{"name": "a.mp4", "is_dir": false, "size": 1048576, "mod_time": "2026-10-16T10:00:00Z"}]}
 ```
+
+### 文本读写（给 AI agent 用）
+
+这两个接口给模型读代码、改代码用，路径规则和上面的文件接口一样。只处理不超过 10MB 的 UTF-8 文本文件，二进制文件（含 NUL 字节）和非 UTF-8 文件（比如 GBK）返回 400。错误信息是写给模型看的，可以直接作为工具结果返回。
+
+**读取：`GET /v1/files/{scope}/{path}?view=text&offset=1&limit=2000`**
+
+- `offset`：从第几行开始，从 1 开始数，默认 1
+- `limit`：最多返回多少行，默认 2000，最大 2000
+
+```json
+{"path": "src/app.py", "content": "     1\tdef foo(x):\n     2\t    return x\n", "start_line": 1, "end_line": 2, "total_lines": 2, "truncated": false}
+```
+
+- `content` 每行前面是右对齐的行号加一个 tab，和 `cat -n` 一样，行号不是文件内容
+- 后面还有内容没返回时 `truncated` 为 `true`：超过了 `limit`，或者返回内容超过 256KB
+- 单行超过 2000 个字符会被截断，行尾加 `…[line truncated]`
+- 不带 `view` 时还是原来的下载接口
+
+**修改：`PATCH /v1/files/{scope}/{path}`**
+
+```json
+{
+  "edits": [
+    {"old": "def foo(x):\n    return x", "new": "def foo(x):\n    return x * 2"},
+    {"old": "DEBUG = True", "new": "DEBUG = False", "replace_all": false}
+  ]
+}
+```
+
+- `edits` 1 到 50 条，按顺序应用，后一条看到的是前一条改完后的内容
+- `old` 不能为空，必须和文件内容逐字匹配；`replace_all` 为 `false`（默认）时必须刚好出现一次，为 `true` 时替换所有出现的地方
+- `new` 必填，空字符串表示删除；不能和 `old` 相同
+- 全部成功才写入，任何一条失败文件都不会被修改。先写临时文件再改名，保留原文件权限
+- 文件是 CRLF 换行而 `old` 里是 `\n` 时，会自动按 CRLF 匹配
+- 只能修改已有的文件，新建文件用 `PUT`；不支持通过符号链接修改
+- 同一个文件的修改请求串行执行
+
+成功时返回 unified diff（3 行上下文，最长 32KB，超过时 `diff_truncated` 为 `true`）：
+
+```json
+{"path": "src/app.py", "replacements": 2, "diff": "--- a/src/app.py\n+++ b/src/app.py\n@@ -1,4 +1,4 @@\n def foo(x):\n-    return x\n+    return x * 2\n \n-DEBUG = True\n+DEBUG = False\n", "diff_truncated": false}
+```
+
+| 状态码 | 含义 |
+|---|---|
+| 400 | 请求体错误、二进制或非 UTF-8 文件、文件太大、目录、符号链接 |
+| 404 | 文件不存在 |
+| 422 | `old` 没有找到或者不唯一，返回体里有 `edit_index` 和 `matches` |
+
+```json
+{"error": "edits[1]: old matched 3 times; include more surrounding lines to make it unique, or set replace_all", "edit_index": 1, "matches": 3}
+```
+
+**工具定义**
+
+[examples/agent_file_tools.py](examples/agent_file_tools.py) 里有 `read_file` 和 `edit_file` 两个工具的定义（OpenAI function calling 格式）和调用实现，可以直接用：
+
+- 工具参数里没有 scope 和 session，由业务方根据当前用户和对话传入，模型不能指定
+- 模型传的是容器里的路径：`/opt/user/...` 操作 scope 长期空间，`/opt/workspace/...` 或相对路径操作当前对话目录，其他绝对路径直接报错
+- 出错时返回错误文本给模型，不抛异常；`read_file` 没读完时会在末尾提示下一次的 `offset`
+- 可选：业务方记录每个对话用 `read_file` 读过哪些文件，`edit_file` 遇到没读过的文件直接返回 `You must read this file with read_file before editing it.`，避免模型凭记忆编造 `old`
 
 ### GET /healthz
 
