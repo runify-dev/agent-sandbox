@@ -39,9 +39,23 @@ jobs:
       - name: go build
         run: CGO_ENABLED=0 go build -o /tmp/sandbox-server .
 
+  ctx:
+    name: ctx unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: unittest
+        working-directory: runtime/ctx
+        run: python -m unittest -v test_ctx
+
   integration:
     name: Integration (smoke tests)
-    needs: go
+    needs: [go, ctx]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

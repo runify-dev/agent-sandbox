@@ -1,0 +1,83 @@
+# ctx：两级上下文工具
+
+沙箱运行时镜像内置的上下文工具：模型把重要信息记到磁盘上，需要时按问题只取回相关的几条。单文件、只依赖 Python 标准库（`sqlite3`）。
+
+- 源码：`runtime/ctx/ctx.py`，测试：`runtime/ctx/test_ctx.py`
+- 镜像里装成命令 `ctx`（`/usr/local/bin/ctx`）和 Python 模块（`import ctx`），在只读的根文件系统里，模型改不了
+- 给模型的用法写在 `docs/agent-prompt.md` 的"上下文（ctx）"一节
+
+## 数据放在哪
+
+```
+/opt/user/.context/ctx.db           用户级：这个用户的所有对话共享
+/opt/workspace/.context/ctx.db      对话级：只属于当前对话
+```
+
+代码在镜像里，数据在挂载目录里：升级镜像不影响已有数据；清理接口删除对话目录时，对话级上下文一起删除。
+
+| 级别 | 存什么 | 谁能召回 |
+|---|---|---|
+| 用户级 `--scope user` | 长期偏好、规范、环境事实（表结构、接口）、踩过的坑 | 这个用户的每一个对话 |
+| 对话级 `--scope session`（默认） | 本次的目标、进展、决定、中间结论、对话目录里的文件索引 | 只有当前对话 |
+
+不传 session 调用沙箱时，`/opt/workspace` 和 `/opt/user` 是同一个目录，这时只有一个库，所有条目都按用户级处理。
+
+## 召回规则（"只召回对当前用户有用的"）
+
+| 规则 | 说明 |
+|---|---|
+| 两级合并 | 默认同时查用户级和当前对话的对话级，放在一起统一打分；别的对话的对话级内容永远看不到 |
+| 用户过滤 | 设置 `CTX_USER`（或 `--user`）后，只召回该用户的条目和没有归属的条目 |
+| 相关度阈值 | 中英文混合检索（英文按词，中文按字 + 二元组，BM25）；结果必须覆盖足够比例的查询词（默认 30%），且不低于最高分的 40%；不相关就返回空，宁缺毋滥 |
+| 有效性 | `forget` 的、被 `--supersedes` 取代的、`--ttl` 过期的、`compact` 归档的都不召回 |
+| 置顶 | `--pin` 的条目每次召回都会带上；用户级置顶会出现在这个用户的每个对话里，只用于长期要求 |
+| 加权 | 重要度 1-5、新近程度（24 小时半衰期）参与排序 |
+| 去重和预算 | 内容高度重复的只留一条（包括两个级别记了同一件事）；总长度受 `--max-chars` 限制，长内容只截取命中关键词附近的片段 |
+| 文件 | `index` 过的目录，每次召回前自动增量刷新，结果带 `路径:行号` |
+
+## id
+
+条目 id 带级别前缀：`s12` 是对话级第 12 条，`u5` 是用户级第 5 条。`get`、`update`、`forget`、`--supersedes` 都用这个 id；不带前缀按对话级处理。
+
+## 函数 / 命令一览
+
+命令行：`ctx <命令>`（`ctx --help`、`ctx <命令> --help` 看参数）；Python：`import ctx`。
+
+| Python | 命令行 | 作用 |
+|---|---|---|
+| `add(content, kind, tags, importance, pin, scope, user, source, ttl, supersedes)` | `add "内容" -k fact --scope user -t a,b -i 4 --pin --ttl 2h --supersedes s3` | 记录；同一级别内容相同自动合并 |
+| `promote(ids, pin)` | `promote s3,s5` | 对话级 → 用户级（原条目标记为被取代） |
+| `recall(query, k, kinds, tags, scope, user, max_chars, include_pinned, include_files)` | `recall "问题" -k 8 --scope all --kinds fact,decision --no-files` | 按问题召回 |
+| `get(ids)` | `get s3,u5` | 看完整内容 |
+| `list_entries(kind, tag, scope, limit, status)` | `list --scope user --kind preference --status all` | 按时间列出 |
+| `update(id, content, kind, tags, add_tags, importance, pin, ttl)` | `update u5 --content "..." --unpin` | 修改 |
+| `forget(ids, hard)` | `forget s3,u5 [--hard]` | 不再召回（默认可恢复） |
+| `restore(ids)` | `restore s3` | 恢复 |
+| `index(paths, scope)` / `unindex(paths, scope)` | `index uploads output` / `index notes --scope user` | 文件建索引 / 移除；路径相对各自的根目录 |
+| `digest(scope, max_chars, limit)` | `digest -n 20` | 不需要问题的概览：置顶 → 约束/偏好 → 任务 → 最近重要的 |
+| `compact(keep, scope)` | `compact --keep 200 --scope session` | 条目过多时归档低价值的 |
+| `stats()` / `export(fmt, scope)` | `stats` / `export --scope user` | 统计 / 导出 |
+| `reset(scope, confirm)` | `reset --scope session --yes` | 清空某一级（不可恢复，必须指定级别） |
+
+所有命令加 `--json`（放在子命令前：`ctx --json recall ...`）输出 JSON。
+内容很长或包含引号时用标准输入：`ctx add -k fact <<'EOF' ... EOF`。
+
+`kind`：`preference` 偏好、`constraint` 限制、`fact` 事实、`decision` 决定、`task` 目标/待办、`progress` 进展、`note` 笔记（默认）、`turn` 对话要点、`tool` 工具结论、`summary` 阶段总结。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `CTX_ROOT` | `/opt/workspace`（不存在时用当前目录） | 对话目录 |
+| `CTX_HOME` | `$CTX_ROOT/.context` | 对话级数据目录 |
+| `CTX_USER_ROOT` | `/opt/user`（不存在时没有用户级） | 用户目录 |
+| `CTX_USER_HOME` | `$CTX_USER_ROOT/.context` | 用户级数据目录 |
+| `CTX_USER` | 空 | 当前用户；可以由业务后端在 exec 的 `env` 里传 |
+
+## 测试
+
+```bash
+cd runtime/ctx && python3 -m unittest test_ctx
+```
+
+CI 的 `ctx unit tests` 跑单元测试，`smoke_test.sh` 在真实沙箱里验证命令可用、两级召回和对话隔离。

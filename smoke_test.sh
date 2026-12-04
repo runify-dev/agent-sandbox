@@ -64,6 +64,12 @@ check "upload into session" '"size":3' "$(curl -s -X PUT "$B/v1/files/a/in.txt?s
 check "session sees uploaded file" 'abc' "$(ex '{"scope":"a","session":"chatB","language":"bash","code":"cat in.txt"}')"
 check "invalid session -> 400" "400" "$(code $B/v1/exec -H "$H" -d '{"scope":"a","session":"../x","language":"bash","code":"id"}')"
 check "invalid session in file API -> 400" "400" "$(code "$B/v1/files/a/x?session=..%2Fx" -H "$H")"
+# ctx：镜像内置的上下文工具。对话级随对话隔离，用户级跨对话共享，不传 session 时只有用户级
+check "ctx installed" 'CTXOK' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"command -v ctx >/dev/null && python3 -c \"import ctx\" && echo CTX\"OK\""}')"
+ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx add \"orders table lives in the sales database\" -k fact --scope user && ctx add \"this chat only covers east region orders\" -k task"}' >/dev/null
+check "ctx recall merges session + user" '"stdout":"#s #u' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
+check "ctx other session sees user level only" '"stdout":"#u' "$(ex '{"scope":"a","session":"chatB","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
+check "ctx no session is user level" '"stdout":"#u' "$(ex '{"scope":"a","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
 check "purge session" '"removed"' "$(curl -s -X DELETE "$B/v1/scopes/a/sessions/chatA?purge=true" -H "$H")"
 check "purged session data gone" "404" "$(code "$B/v1/files/a/deck.pptx?session=chatA" -H "$H")"
 check "other session untouched" 'abc' "$(curl -s "$B/v1/files/a/in.txt?session=chatB" -H "$H")"

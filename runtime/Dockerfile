@@ -79,6 +79,14 @@ RUN git config --system --add safe.directory '*' \
     && git config --system user.email sandbox@localhost \
     && git config --system init.defaultBranch main
 
+# ctx：上下文工具（docs/ctx.md）。装成 Python 模块（import ctx）和命令 ctx；
+# 命令用 -I 隔离模式运行，对话目录或 /opt/user/.local 里同名的 ctx.py 不会被误加载
+COPY ctx/ctx.py /tmp/ctx.py
+RUN install -m 644 /tmp/ctx.py "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/ctx.py" \
+    && rm /tmp/ctx.py \
+    && printf '#!/bin/sh\nexec python3 -I -m ctx "$@"\n' > /usr/local/bin/ctx \
+    && chmod 755 /usr/local/bin/ctx \
+    && ctx --help >/dev/null
 RUN groupadd -g 1000 sandbox \
     && useradd -u 1000 -g 1000 -M -d /tmp -s /bin/bash sandbox \
     && mkdir -p /opt/workspace /opt/user \
