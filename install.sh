@@ -66,9 +66,14 @@ services:
       SANDBOX_EGRESS_ALLOWLIST: ${SANDBOX_EGRESS_ALLOWLIST:-pypi.org,files.pythonhosted.org,registry.npmjs.org}
       SANDBOX_EGRESS_PRIVATE_CIDRS: ${SANDBOX_EGRESS_PRIVATE_CIDRS:-}
       SANDBOX_EGRESS_PORTS: ${SANDBOX_EGRESS_PORTS:-80,443}
+      # 用户可以自己批准开通的范围（业务后端调 PUT /v1/scopes/{scope}/egress/{domain}），逗号分隔：*、example.com、*.example.com、IP、CIDR；为空时不能
+      SANDBOX_EGRESS_APPROVABLE: ${SANDBOX_EGRESS_APPROVABLE:-}
+      SANDBOX_EGRESS_GRANT_TTL: ${SANDBOX_EGRESS_GRANT_TTL:-720h}
+      SANDBOX_EGRESS_GRANT_MAX_TTL: ${SANDBOX_EGRESS_GRANT_MAX_TTL:-720h}
       SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-}
       SANDBOX_PIP_INDEX_URL: ${SANDBOX_PIP_INDEX_URL:-}
       SANDBOX_NPM_REGISTRY: ${SANDBOX_NPM_REGISTRY:-}
+      SANDBOX_SECRET_KEY: ${SANDBOX_SECRET_KEY:-}
       SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:-}
       SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1024}
       SANDBOX_CPUS: ${SANDBOX_CPUS:-1.0}
@@ -107,11 +112,17 @@ if [ -f "$ENV_FILE" ]; then
   else
     echo "AGENT_SANDBOX_VERSION=$VERSION" >>"$ENV_FILE"
   fi
+  # 旧版本安装没有这个密钥：补上一个（之前不能保存 secret，不存在需要用旧密钥解密的数据）
+  if ! grep -q '^SANDBOX_SECRET_KEY=' "$ENV_FILE"; then
+    echo "SANDBOX_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$ENV_FILE"
+  fi
 else
   log "生成配置 $ENV_FILE"
   umask 077
   cat >"$ENV_FILE" <<EOF
 SANDBOX_API_KEY=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+# 加密 secret 环境变量的密钥，丢失后已保存的 secret 无法解密，需要重新填写
+SANDBOX_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
 SANDBOX_DATA_ROOT=$DATA_DIR
 AGENT_SANDBOX_VERSION=$VERSION
 SANDBOX_BIND=$SANDBOX_BIND

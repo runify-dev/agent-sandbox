@@ -86,6 +86,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sandbox-data"
           {
             echo "SANDBOX_API_KEY=$(openssl rand -hex 24)"
+            echo "SANDBOX_SECRET_KEY=$(openssl rand -base64 32)"
+            echo "SANDBOX_EGRESS_APPROVABLE=*"
             echo "SANDBOX_DATA_ROOT=$RUNNER_TEMP/sandbox-data"
           } > .env
           docker compose up -d --no-build sandbox-server

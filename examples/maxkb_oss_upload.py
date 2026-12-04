@@ -81,6 +81,9 @@ def transfer_to_maxkb_oss(
         timeout=(5, 300),
     ) as src:
         src.raise_for_status()
+        # 沙箱出错时也是 HTTP 200，返回 {"code": ..., "message": ...}；只有成功下载才带 attachment
+        if "attachment" not in src.headers.get("Content-Disposition", ""):
+            raise RuntimeError(f"sandbox download failed: {src.json()}")
         size = int(src.headers["Content-Length"])
         src.raw.decode_content = True
 

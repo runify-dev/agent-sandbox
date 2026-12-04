@@ -22,9 +22,15 @@ services:
       SANDBOX_EGRESS_ALLOWLIST: ${SANDBOX_EGRESS_ALLOWLIST:-pypi.org,files.pythonhosted.org,registry.npmjs.org}
       SANDBOX_EGRESS_PRIVATE_CIDRS: ${SANDBOX_EGRESS_PRIVATE_CIDRS:-}
       SANDBOX_EGRESS_PORTS: ${SANDBOX_EGRESS_PORTS:-80,443}
+      # 用户可以自己批准开通的范围（业务后端调 PUT /v1/scopes/{scope}/egress/{domain}），逗号分隔：*、example.com、*.example.com、IP、CIDR；为空时不能
+      SANDBOX_EGRESS_APPROVABLE: ${SANDBOX_EGRESS_APPROVABLE:-}
+      SANDBOX_EGRESS_GRANT_TTL: ${SANDBOX_EGRESS_GRANT_TTL:-720h}
+      SANDBOX_EGRESS_GRANT_MAX_TTL: ${SANDBOX_EGRESS_GRANT_MAX_TTL:-720h}
       SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-}
       SANDBOX_PIP_INDEX_URL: ${SANDBOX_PIP_INDEX_URL:-}
       SANDBOX_NPM_REGISTRY: ${SANDBOX_NPM_REGISTRY:-}
+      # 加密 secret 环境变量的密钥：openssl rand -base64 32，不配置时不能保存 secret
+      SANDBOX_SECRET_KEY: ${SANDBOX_SECRET_KEY:-}
       # SANDBOX_RUNTIME: runsc   # 宿主机安装 gVisor 后打开
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -18,14 +17,22 @@ func validName(w http.ResponseWriter, field, value string, optional bool) bool {
 	if (optional && value == "") || namePattern.MatchString(value) {
 		return true
 	}
-	writeError(w, http.StatusBadRequest, "invalid "+field)
+	code := CodeInvalidScope
+	if field == "session" {
+		code = CodeInvalidSession
+	}
+	writeError(w, code, "invalid "+field)
 	return false
 }
 
 func newHandler(cfg *Config, m *Manager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeOK(w, map[string]string{"status": "ok"})
+	})
+	// 其余路径（包括方法不对）也返回统一格式，而不是 ServeMux 默认的纯文本 404 / 405
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, CodeRouteNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
 	})
 	mux.Handle("POST /v1/exec", requireKey(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handleExec(cfg, m, w, r)
@@ -39,6 +46,9 @@ func newHandler(cfg *Config, m *Manager) http.Handler {
 		handleRemove(m, w, r)
 	})))
 	registerFileRoutes(mux, cfg, m)
+	registerEnvRoutes(mux, cfg, m)
+	// 网络策略和网络授权，见 egress.go、egressgrants.go
+	registerEgressRoutes(mux, cfg, m)
 	return rejectNetworks(m.egressNets, mux)
 }
 
@@ -50,7 +60,7 @@ func requireKey(cfg *Config, next http.Handler) http.Handler {
 			key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		}
 		if subtle.ConstantTimeCompare([]byte(key), []byte(cfg.APIKey)) != 1 {
-			writeError(w, http.StatusUnauthorized, "invalid api key")
+			writeError(w, CodeUnauthorized, "invalid api key")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -58,23 +68,19 @@ func requireKey(cfg *Config, next http.Handler) http.Handler {
 }
 
 func handleExec(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	var req ExecRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+	if !decodeJSON(w, r, 10<<20, &req) {
 		return
 	}
 	if !validName(w, "scope", req.Scope, false) || !validName(w, "session", req.Session, true) {
 		return
 	}
 	if _, ok := interpreters[req.Language]; !ok {
-		writeError(w, http.StatusBadRequest, "language must be one of: python, node, bash")
+		writeError(w, CodeInvalidLanguage, "language must be one of: python, node, bash")
 		return
 	}
 	if req.Code == "" {
-		writeError(w, http.StatusBadRequest, "code is required")
+		writeError(w, CodeCodeRequired, "code is required")
 		return
 	}
 	if req.Timeout <= 0 {
@@ -83,7 +89,11 @@ func handleExec(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Request)
 	req.Timeout = min(req.Timeout, cfg.MaxTimeout)
 	for k := range req.Env {
 		if k == "" || strings.ContainsAny(k, "=\x00") {
-			writeError(w, http.StatusBadRequest, "invalid env key: "+k)
+			writeError(w, CodeInvalidEnvName, "invalid env name: "+k)
+			return
+		}
+		if reservedEnvName(k) {
+			writeError(w, CodeReservedEnvName, "env name is reserved: "+k)
 			return
 		}
 	}
@@ -91,14 +101,14 @@ func handleExec(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Request)
 	res, err := m.Exec(r.Context(), &req)
 	if err != nil {
 		if errors.Is(err, ErrTooManySandboxes) {
-			writeError(w, http.StatusTooManyRequests, err.Error())
+			writeError(w, CodeTooManySandboxes, err.Error())
 			return
 		}
 		slog.Error("exec failed", "scope", req.Scope, "session", req.Session, "error", err)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeAPIError(w, err, CodeSandboxError) // secret 读取失败时是 4000x，其余是 Docker 错误
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeOK(w, res)
 }
 
 func handleRemove(m *Manager, w http.ResponseWriter, r *http.Request) {
@@ -108,21 +118,11 @@ func handleRemove(m *Manager, w http.ResponseWriter, r *http.Request) {
 	}
 	if err := m.Remove(scope, session, r.URL.Query().Get("purge") == "true"); err != nil {
 		if errors.Is(err, ErrSandboxBusy) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeError(w, CodeSandboxBusy, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeSandboxError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeOK(w, map[string]string{"status": "removed"})
 }

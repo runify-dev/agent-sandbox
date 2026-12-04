@@ -59,7 +59,7 @@ func main() {
 	var proxySrv *http.Server
 	var forwarder *tcpForwarder
 	if cfg.Network == "proxy" {
-		proxySrv = &http.Server{Addr: cfg.ProxyListen, Handler: newEgressProxy(cfg), ReadHeaderTimeout: 10 * time.Second}
+		proxySrv = &http.Server{Addr: cfg.ProxyListen, Handler: newEgressProxy(cfg, m.egressEvents, m), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := proxySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				slog.Error("egress proxy stopped", "error", err)

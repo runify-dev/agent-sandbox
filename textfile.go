@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -38,32 +37,15 @@ const (
 	diffContext      = 3         // diff 的上下文行数
 )
 
-// apiError 带 HTTP 状态码的错误
-type apiError struct {
-	status int
-	msg    string
-}
-
-func (e *apiError) Error() string { return e.msg }
-
-func writeAPIError(w http.ResponseWriter, err error) {
-	var ae *apiError
-	if errors.As(err, &ae) {
-		writeError(w, ae.status, ae.msg)
-		return
-	}
-	writeError(w, http.StatusInternalServerError, err.Error())
-}
-
 // readTextFile 读取工作区里的 UTF-8 文本文件（会跟随工作区内的符号链接）
 func readTextFile(root *os.Root, rel string) (string, fs.FileInfo, error) {
 	// O_NONBLOCK：防止沙箱用户放一个 FIFO 让服务在 open 时一直阻塞
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil, &apiError{http.StatusNotFound, "not found"}
+			return "", nil, &apiError{CodeNotFound, "not found"}
 		}
-		return "", nil, &apiError{http.StatusBadRequest, "open: " + err.Error()}
+		return "", nil, &apiError{CodeFileAccess, "open: " + err.Error()}
 	}
 	defer f.Close()
 	fi, err := f.Stat()
@@ -72,9 +54,9 @@ func readTextFile(root *os.Root, rel string) (string, fs.FileInfo, error) {
 	}
 	switch {
 	case fi.IsDir():
-		return "", nil, &apiError{http.StatusBadRequest, "path is a directory; list it with ls instead"}
+		return "", nil, &apiError{CodeIsDirectory, "path is a directory; list it with ls instead"}
 	case !fi.Mode().IsRegular():
-		return "", nil, &apiError{http.StatusBadRequest, "not a regular file"}
+		return "", nil, &apiError{CodeNotRegularFile, "not a regular file"}
 	case fi.Size() > maxTextFileBytes:
 		return "", nil, tooLargeError(fi.Size())
 	}
@@ -86,16 +68,16 @@ func readTextFile(root *os.Root, rel string) (string, fs.FileInfo, error) {
 		return "", nil, tooLargeError(int64(len(data)))
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", nil, &apiError{http.StatusBadRequest, "binary file; inspect it with the exec tool instead"}
+		return "", nil, &apiError{CodeBinaryFile, "binary file; inspect it with the exec tool instead"}
 	}
 	if !utf8.Valid(data) {
-		return "", nil, &apiError{http.StatusBadRequest, "file is not valid UTF-8 text"}
+		return "", nil, &apiError{CodeNotUTF8, "file is not valid UTF-8 text"}
 	}
 	return string(data), fi, nil
 }
 
 func tooLargeError(size int64) error {
-	return &apiError{http.StatusBadRequest, fmt.Sprintf("file is too large (%d bytes, limit is %d bytes)", size, maxTextFileBytes)}
+	return &apiError{CodeFileTooLarge, fmt.Sprintf("file is too large (%d bytes, limit is %d bytes)", size, maxTextFileBytes)}
 }
 
 // splitLines 按行切分，每行保留结尾的换行符；末尾没有换行的最后一行也算一行
@@ -118,7 +100,7 @@ func parsePositiveInt(w http.ResponseWriter, name, value string, def int) (int, 
 	}
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 1 {
-		writeError(w, http.StatusBadRequest, name+" must be a positive integer")
+		writeError(w, CodeInvalidLineRange, name+" must be a positive integer")
 		return 0, false
 	}
 	return n, true
@@ -143,13 +125,18 @@ func handleReadText(m *Manager, w http.ResponseWriter, r *http.Request) {
 
 	root, err := m.openWorkspace(t)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer root.Close()
 	data, _, err := readTextFile(root, t.Rel)
 	if err != nil {
-		writeAPIError(w, err)
+		writeAPIError(w, err, CodeInternal)
+		return
+	}
+	mk, err := m.secretMasker(t.Scope)
+	if err != nil {
+		writeAPIError(w, err, CodeInternal)
 		return
 	}
 
@@ -157,23 +144,24 @@ func handleReadText(m *Manager, w http.ResponseWriter, r *http.Request) {
 	total := len(lines)
 	if total == 0 {
 		if offset > 1 {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("offset %d is beyond end of file (file is empty)", offset))
+			writeError(w, CodeOffsetOutOfRange, fmt.Sprintf("offset %d is beyond end of file (file is empty)", offset))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		writeOK(w, map[string]any{
 			"path": filepath.ToSlash(t.Rel), "content": "", "start_line": 0, "end_line": 0, "total_lines": 0, "truncated": false,
 		})
 		return
 	}
 	if offset > total {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("offset %d is beyond end of file (%d lines)", offset, total))
+		writeError(w, CodeOffsetOutOfRange, fmt.Sprintf("offset %d is beyond end of file (%d lines)", offset, total))
 		return
 	}
 
 	var sb strings.Builder
 	end := offset - 1
 	for i := offset - 1; i < total && i < offset-1+limit; i++ {
-		line := strings.TrimSuffix(strings.TrimSuffix(lines[i], "\n"), "\r")
+		// 先脱敏再截断长行，避免截断位置上的 secret 漏出半截
+		line := mk.mask(strings.TrimSuffix(strings.TrimSuffix(lines[i], "\n"), "\r"))
 		if cut, ok := truncateRunes(line, maxLineChars); ok {
 			line = cut + "…[line truncated]"
 		}
@@ -184,7 +172,7 @@ func handleReadText(m *Manager, w http.ResponseWriter, r *http.Request) {
 		sb.WriteString(entry)
 		end = i + 1
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeOK(w, map[string]any{
 		"path":        filepath.ToSlash(t.Rel),
 		"content":     sb.String(),
 		"start_line":  offset,
@@ -278,19 +266,19 @@ func applyEdits(content string, edits []fileEdit) (string, int, *editMatchError)
 
 func validateEdits(edits []fileEdit) error {
 	if len(edits) == 0 {
-		return &apiError{http.StatusBadRequest, "edits is required"}
+		return &apiError{CodeInvalidEdits, "edits is required"}
 	}
 	if len(edits) > maxEdits {
-		return &apiError{http.StatusBadRequest, fmt.Sprintf("too many edits (%d, limit is %d)", len(edits), maxEdits)}
+		return &apiError{CodeInvalidEdits, fmt.Sprintf("too many edits (%d, limit is %d)", len(edits), maxEdits)}
 	}
 	for i, e := range edits {
 		switch {
 		case e.Old == nil || *e.Old == "":
-			return &apiError{http.StatusBadRequest, fmt.Sprintf("edits[%d]: old must not be empty", i)}
+			return &apiError{CodeInvalidEdits, fmt.Sprintf("edits[%d]: old must not be empty", i)}
 		case e.New == nil:
-			return &apiError{http.StatusBadRequest, fmt.Sprintf("edits[%d]: new is required (use an empty string to delete)", i)}
+			return &apiError{CodeInvalidEdits, fmt.Sprintf("edits[%d]: new is required (use an empty string to delete)", i)}
 		case *e.Old == *e.New:
-			return &apiError{http.StatusBadRequest, fmt.Sprintf("edits[%d]: old and new are identical", i)}
+			return &apiError{CodeInvalidEdits, fmt.Sprintf("edits[%d]: old and new are identical", i)}
 		}
 	}
 	return nil
@@ -304,69 +292,69 @@ func handleEdit(m *Manager, w http.ResponseWriter, r *http.Request) {
 	}
 	rel := t.Rel
 	if rel == "." {
-		writeError(w, http.StatusBadRequest, "file path is required")
+		writeError(w, CodePathRequired, "file path is required")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2*maxTextFileBytes)
 	var req editRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
-			return
-		}
-		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+	if !decodeJSON(w, r, 2*maxTextFileBytes, &req) {
 		return
 	}
 	if err := validateEdits(req.Edits); err != nil {
-		writeAPIError(w, err)
+		writeAPIError(w, err, CodeInternal)
+		return
+	}
+	// 写文件之前准备好脱敏器，避免文件已经改了却因为读取 secret 失败而返回错误
+	mk, err := m.secretMasker(t.Scope)
+	if err != nil {
+		writeAPIError(w, err, CodeInternal)
 		return
 	}
 
 	dir, err := m.workspaceDir(t.Scope, t.Session)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer lockFile(filepath.Join(dir, rel))()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer root.Close()
 
 	// 改名会把符号链接本身替换成普通文件，所以不支持通过符号链接编辑
 	if li, err := root.Lstat(rel); err == nil && li.Mode()&os.ModeSymlink != 0 {
-		writeError(w, http.StatusBadRequest, "path is a symlink; edit the file it points to instead")
+		writeError(w, CodeIsSymlink, "path is a symlink; edit the file it points to instead")
 		return
 	}
 	before, fi, err := readTextFile(root, rel)
 	if err != nil {
-		writeAPIError(w, err)
+		writeAPIError(w, err, CodeInternal)
 		return
 	}
 	after, replacements, matchErr := applyEdits(before, req.Edits)
 	if matchErr != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"error": matchErr.message(), "edit_index": matchErr.index, "matches": matchErr.matches,
-		})
+		code := CodeEditNotFound
+		if matchErr.matches > 1 {
+			code = CodeEditNotUnique
+		}
+		writeErrorData(w, code, matchErr.message(), map[string]any{"edit_index": matchErr.index, "matches": matchErr.matches})
 		return
 	}
 	if len(after) > maxTextFileBytes {
-		writeAPIError(w, tooLargeError(int64(len(after))))
+		writeAPIError(w, tooLargeError(int64(len(after))), CodeInternal)
 		return
 	}
 	if after != before {
 		if err := m.replaceFile(root, rel, after, fi.Mode().Perm()); err != nil {
-			writeError(w, http.StatusInternalServerError, "save file: "+err.Error())
+			writeError(w, CodeFileAccess, "save file: "+err.Error())
 			return
 		}
 	}
-	diff, truncated := unifiedDiff(filepath.ToSlash(rel), before, after)
-	writeJSON(w, http.StatusOK, map[string]any{
+	// 对修改前后的内容脱敏后再算 diff：脱敏不改变行数，diff 的行号仍然正确，截断时也不会漏出半截 secret
+	diff, truncated := unifiedDiff(filepath.ToSlash(rel), mk.mask(before), mk.mask(after))
+	writeOK(w, map[string]any{
 		"path":           filepath.ToSlash(rel),
 		"replacements":   replacements,
 		"diff":           diff,

@@ -185,6 +185,7 @@ type testEnv struct {
 	srv  *httptest.Server
 	root string
 	key  string
+	m    *Manager
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -192,11 +193,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	cfg := &Config{
 		APIKey: "test-key-0123456789", DataRoot: t.TempDir(),
 		UID: os.Getuid(), GID: os.Getgid(), MaxUploadBytes: 1 << 20,
+		SecretKey: []byte("0123456789abcdef0123456789abcdef"),
 	}
 	m := &Manager{cfg: cfg, sandboxes: map[sandboxKey]*sandbox{}}
 	srv := httptest.NewServer(newHandler(cfg, m))
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, root: cfg.DataRoot, key: cfg.APIKey}
+	return &testEnv{srv: srv, root: cfg.DataRoot, key: cfg.APIKey, m: m}
 }
 
 // sessionFile 在 scope=u1、session=c1 的目录里创建文件，返回宿主机路径
@@ -212,6 +214,8 @@ func (e *testEnv) sessionFile(t *testing.T, rel, content string, perm os.FileMod
 	return p
 }
 
+// do 发送请求并检查统一响应格式：HTTP 状态码必须是 200。
+// 返回 body 里的 code 和 data；出错时把 message 放进 out["error"] 方便断言。
 func (e *testEnv) do(t *testing.T, method, path, body string) (int, map[string]any) {
 	t.Helper()
 	req, err := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
@@ -225,11 +229,24 @@ func (e *testEnv) do(t *testing.T, method, path, body string) (int, map[string]a
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("%s %s: invalid JSON %q", method, path, raw)
+	var env struct {
+		Code    *int           `json:"code"`
+		Message string         `json:"message"`
+		Data    map[string]any `json:"data"`
 	}
-	return resp.StatusCode, out
+	if resp.StatusCode != 200 || json.Unmarshal(raw, &env) != nil || env.Code == nil {
+		t.Fatalf("%s %s: want HTTP 200 with {code,message,data}, got %d %q", method, path, resp.StatusCode, raw)
+	}
+	out := env.Data
+	if out == nil {
+		out = map[string]any{}
+	}
+	if *env.Code != CodeOK {
+		out["error"] = env.Message
+	} else if env.Message != "ok" {
+		t.Fatalf("%s %s: success message %q", method, path, env.Message)
+	}
+	return *env.Code, out
 }
 
 func TestReadText(t *testing.T) {
@@ -238,12 +255,12 @@ func TestReadText(t *testing.T) {
 
 	code, out := e.do(t, "GET", "/v1/files/u1/src/app.py?session=c1&view=text", "")
 	want := "     1\tdef foo(x):\n     2\t    return x\n     3\t\n     4\tDEBUG = True\n"
-	if code != 200 || out["content"] != want || out["total_lines"] != 4.0 || out["end_line"] != 4.0 || out["truncated"] != false {
+	if code != CodeOK || out["content"] != want || out["total_lines"] != 4.0 || out["end_line"] != 4.0 || out["truncated"] != false {
 		t.Fatalf("got %d %v", code, out)
 	}
 
 	code, out = e.do(t, "GET", "/v1/files/u1/src/app.py?session=c1&view=text&offset=2&limit=2", "")
-	if code != 200 || out["content"] != "     2\t    return x\n     3\t\n" || out["start_line"] != 2.0 || out["end_line"] != 3.0 || out["truncated"] != true {
+	if code != CodeOK || out["content"] != "     2\t    return x\n     3\t\n" || out["start_line"] != 2.0 || out["end_line"] != 3.0 || out["truncated"] != true {
 		t.Fatalf("offset/limit: got %d %v", code, out)
 	}
 
@@ -261,15 +278,16 @@ func TestReadText(t *testing.T) {
 		code int
 		msg  string
 	}{
-		{"empty.txt?session=c1&view=text", 200, ""},
-		{"src/app.py?session=c1&view=text&offset=5", 400, "offset 5 is beyond end of file (4 lines)"},
-		{"src/app.py?session=c1&view=text&offset=0", 400, "offset must be a positive integer"},
-		{"src?session=c1&view=text", 400, "path is a directory"},
-		{"bin.dat?session=c1&view=text", 400, "binary file"},
-		{"gbk.txt?session=c1&view=text", 400, "not valid UTF-8"},
-		{"nope.txt?session=c1&view=text", 404, "not found"},
-		{"src/app.py?view=text", 404, "not found"}, // 不带 session 读的是 scope 的长期空间
-		{"src/app.py?session=c1&view=raw", 400, "view must be text"},
+		{"empty.txt?session=c1&view=text", CodeOK, ""},
+		{"src/app.py?session=c1&view=text&offset=5", CodeOffsetOutOfRange, "offset 5 is beyond end of file (4 lines)"},
+		{"src/app.py?session=c1&view=text&offset=0", CodeInvalidLineRange, "offset must be a positive integer"},
+		{"src?session=c1&view=text", CodeIsDirectory, "path is a directory"},
+		{"bin.dat?session=c1&view=text", CodeBinaryFile, "binary file"},
+		{"gbk.txt?session=c1&view=text", CodeNotUTF8, "not valid UTF-8"},
+		{"nope.txt?session=c1&view=text", CodeNotFound, "not found"},
+		{"src/app.py?view=text", CodeNotFound, "not found"}, // 不带 session 读的是 scope 的长期空间
+		{"src/app.py?session=c1&view=raw", CodeInvalidView, "view must be text or list"},
+		{"src/app.py?session=c1&view=list", CodeNotDirectory, "not a directory"},
 	} {
 		code, out := e.do(t, "GET", "/v1/files/u1/"+c.path, "")
 		if msg, _ := out["error"].(string); code != c.code || !strings.Contains(msg, c.msg) {
@@ -285,7 +303,7 @@ func TestEdit(t *testing.T) {
 	body := `{"edits":[{"old":"def foo(x):\n    return x","new":"def foo(x):\n    return x * 2"},{"old":"DEBUG = True","new":"DEBUG = False","replace_all":false}]}`
 	code, out := e.do(t, "PATCH", "/v1/files/u1/src/app.py?session=c1", body)
 	wantDiff := "--- a/src/app.py\n+++ b/src/app.py\n@@ -1,4 +1,4 @@\n def foo(x):\n-    return x\n+    return x * 2\n \n-DEBUG = True\n+DEBUG = False\n"
-	if code != 200 || out["replacements"] != 2.0 || out["diff"] != wantDiff || out["diff_truncated"] != false || out["path"] != "src/app.py" {
+	if code != CodeOK || out["replacements"] != 2.0 || out["diff"] != wantDiff || out["diff_truncated"] != false || out["path"] != "src/app.py" {
 		t.Fatalf("got %d %v", code, out)
 	}
 	data, _ := os.ReadFile(p)
@@ -301,7 +319,7 @@ func TestEdit(t *testing.T) {
 
 	// 第二条失败时第一条也不能写入
 	code, out = e.do(t, "PATCH", "/v1/files/u1/src/app.py?session=c1", `{"edits":[{"old":"DEBUG = False","new":"DEBUG = 1"},{"old":"missing","new":"x"}]}`)
-	if msg, _ := out["error"].(string); code != 422 || out["edit_index"] != 1.0 || out["matches"] != 0.0 || !strings.Contains(msg, "edits[1]: old not found") {
+	if msg, _ := out["error"].(string); code != CodeEditNotFound || out["edit_index"] != 1.0 || out["matches"] != 0.0 || !strings.Contains(msg, "edits[1]: old not found") {
 		t.Fatalf("not found: got %d %v", code, out)
 	}
 	if after, _ := os.ReadFile(p); string(after) != string(data) {
@@ -310,11 +328,11 @@ func TestEdit(t *testing.T) {
 
 	e.sessionFile(t, "dup.txt", "x\nx\n", 0o644)
 	code, out = e.do(t, "PATCH", "/v1/files/u1/dup.txt?session=c1", `{"edits":[{"old":"x","new":"y"}]}`)
-	if msg, _ := out["error"].(string); code != 422 || out["matches"] != 2.0 || !strings.Contains(msg, "matched 2 times") {
+	if msg, _ := out["error"].(string); code != CodeEditNotUnique || out["matches"] != 2.0 || !strings.Contains(msg, "matched 2 times") {
 		t.Fatalf("not unique: got %d %v", code, out)
 	}
 	code, out = e.do(t, "PATCH", "/v1/files/u1/dup.txt?session=c1", `{"edits":[{"old":"x","new":"y","replace_all":true}]}`)
-	if code != 200 || out["replacements"] != 2.0 {
+	if code != CodeOK || out["replacements"] != 2.0 {
 		t.Fatalf("replace_all: got %d %v", code, out)
 	}
 
@@ -327,23 +345,23 @@ func TestEdit(t *testing.T) {
 		code       int
 		msg        string
 	}{
-		{"nope.txt?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, 404, "not found"},
-		{"link.txt?session=c1", `{"edits":[{"old":"y","new":"z"}]}`, 400, "symlink"},
-		{"bin.dat?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, 400, "binary file"},
-		{"src?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, 400, "directory"},
-		{"dup.txt?session=c1", `{"edits":[]}`, 400, "edits is required"},
-		{"dup.txt?session=c1", `{"edits":[{"old":"","new":"b"}]}`, 400, "old must not be empty"},
-		{"dup.txt?session=c1", `{"edits":[{"old":"y"}]}`, 400, "new is required"},
-		{"dup.txt?session=c1", `{"edits":[{"old":"y","new":"y"}]}`, 400, "identical"},
-		{"dup.txt?session=c1", `{"edits":[{"old":"y","new":"z","extra":1}]}`, 400, "invalid request body"},
-		{"?session=c1", `{"edits":[{"old":"y","new":"z"}]}`, 400, "file path is required"},
+		{"nope.txt?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, CodeNotFound, "not found"},
+		{"link.txt?session=c1", `{"edits":[{"old":"y","new":"z"}]}`, CodeIsSymlink, "symlink"},
+		{"bin.dat?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, CodeBinaryFile, "binary file"},
+		{"src?session=c1", `{"edits":[{"old":"a","new":"b"}]}`, CodeIsDirectory, "directory"},
+		{"dup.txt?session=c1", `{"edits":[]}`, CodeInvalidEdits, "edits is required"},
+		{"dup.txt?session=c1", `{"edits":[{"old":"","new":"b"}]}`, CodeInvalidEdits, "old must not be empty"},
+		{"dup.txt?session=c1", `{"edits":[{"old":"y"}]}`, CodeInvalidEdits, "new is required"},
+		{"dup.txt?session=c1", `{"edits":[{"old":"y","new":"y"}]}`, CodeInvalidEdits, "identical"},
+		{"dup.txt?session=c1", `{"edits":[{"old":"y","new":"z","extra":1}]}`, CodeInvalidBody, "invalid request body"},
+		{"?session=c1", `{"edits":[{"old":"y","new":"z"}]}`, CodePathRequired, "file path is required"},
 	} {
 		code, out := e.do(t, "PATCH", "/v1/files/u1/"+c.path, c.body)
 		if msg, _ := out["error"].(string); code != c.code || !strings.Contains(msg, c.msg) {
 			t.Errorf("%s %s: got %d %v, want %d %q", c.path, c.body, code, out, c.code, c.msg)
 		}
 	}
-	if code, _ := e.do(t, "PATCH", "/v1/files/u1/dup.txt?session=..", `{"edits":[{"old":"y","new":"z"}]}`); code != 400 {
+	if code, _ := e.do(t, "PATCH", "/v1/files/u1/dup.txt?session=..", `{"edits":[{"old":"y","new":"z"}]}`); code != CodeInvalidSession {
 		t.Errorf("invalid session: got %d", code)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -56,7 +57,7 @@ func parseFileTarget(w http.ResponseWriter, r *http.Request) (t fileTarget, ok b
 	}
 	p := r.PathValue("path")
 	if strings.ContainsRune(p, 0) {
-		writeError(w, http.StatusBadRequest, "invalid path")
+		writeError(w, CodeInvalidPath, "invalid path")
 		return t, false
 	}
 	rel := strings.TrimPrefix(path.Clean("/"+p), "/")
@@ -83,25 +84,25 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 	}
 	rel := t.Rel
 	if rel == "." {
-		writeError(w, http.StatusBadRequest, "file path is required")
+		writeError(w, CodePathRequired, "file path is required")
 		return
 	}
 	root, err := m.openWorkspace(t)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer root.Close()
 
 	dir := filepath.Dir(rel)
 	if err := m.mkdirAllOwned(root, dir); err != nil {
-		writeError(w, http.StatusBadRequest, "create directory: "+err.Error())
+		writeError(w, CodeFileAccess, "create directory: "+err.Error())
 		return
 	}
 	tmp := filepath.Join(dir, ".upload-"+rand.Text())
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "create file: "+err.Error())
+		writeError(w, CodeFileAccess, "create file: "+err.Error())
 		return
 	}
 	body := http.MaxBytesReader(w, r.Body, cfg.MaxUploadBytes)
@@ -111,10 +112,10 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 		_ = root.Remove(tmp)
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "file too large")
+			writeError(w, CodeFileTooLarge, fmt.Sprintf("file too large (limit is %d bytes)", cfg.MaxUploadBytes))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "write file: "+err.Error())
+		writeError(w, CodeInternal, "write file: "+err.Error())
 		return
 	}
 	if err := root.Chown(tmp, m.cfg.UID, m.cfg.GID); err != nil {
@@ -122,22 +123,23 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 	}
 	if err := root.Rename(tmp, rel); err != nil {
 		_ = root.Remove(tmp)
-		writeError(w, http.StatusBadRequest, "save file: "+err.Error())
+		writeError(w, CodeFileAccess, "save file: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": filepath.ToSlash(rel), "size": n})
+	writeOK(w, map[string]any{"path": filepath.ToSlash(rel), "size": n})
 }
 
 // handleDownload 路径是文件时返回文件内容（支持 Range），是目录时返回文件列表；
-// ?view=text 时返回带行号的文本，见 textfile.go
+// ?view=list 时只列目录，路径是文件时返回错误；?view=text 时返回带行号的文本，见 textfile.go
 func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Query().Get("view") {
-	case "":
+	view := r.URL.Query().Get("view")
+	switch view {
+	case "", "list":
 	case "text":
 		handleReadText(m, w, r)
 		return
 	default:
-		writeError(w, http.StatusBadRequest, "view must be text")
+		writeError(w, CodeInvalidView, "view must be text or list")
 		return
 	}
 	t, ok := parseFileTarget(w, r)
@@ -147,7 +149,7 @@ func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
 	rel := t.Rel
 	root, err := m.openWorkspace(t)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer root.Close()
@@ -156,16 +158,16 @@ func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			writeError(w, http.StatusNotFound, "not found")
+			writeError(w, CodeNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "open: "+err.Error())
+		writeError(w, CodeFileAccess, "open: "+err.Error())
 		return
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 
@@ -173,7 +175,7 @@ func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
 	case fi.IsDir():
 		names, err := f.Readdirnames(-1)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeError(w, CodeInternal, err.Error())
 			return
 		}
 		entries := make([]fileEntry, 0, len(names))
@@ -184,12 +186,14 @@ func handleDownload(m *Manager, w http.ResponseWriter, r *http.Request) {
 			}
 			entries = append(entries, fileEntry{Name: name, IsDir: info.IsDir(), Size: info.Size(), ModTime: info.ModTime()})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"path": filepath.ToSlash(rel), "entries": entries})
+		writeOK(w, map[string]any{"path": filepath.ToSlash(rel), "entries": entries})
+	case view == "list":
+		writeError(w, CodeNotDirectory, "path is a file, not a directory")
 	case fi.Mode().IsRegular():
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(fi.Name()))
 		http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 	default:
-		writeError(w, http.StatusBadRequest, "not a regular file")
+		writeError(w, CodeNotRegularFile, "not a regular file")
 	}
 }
 
@@ -200,21 +204,21 @@ func handleDeleteFile(m *Manager, w http.ResponseWriter, r *http.Request) {
 	}
 	rel := t.Rel
 	if rel == "." {
-		writeError(w, http.StatusBadRequest, "cannot delete workspace root")
+		writeError(w, CodeDeleteRoot, "cannot delete workspace root")
 		return
 	}
 	root, err := m.openWorkspace(t)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, CodeInternal, err.Error())
 		return
 	}
 	defer root.Close()
 	// 符号链接只删除链接本身，不会删除它指向的目标
 	if err := root.RemoveAll(rel); err != nil {
-		writeError(w, http.StatusBadRequest, "delete: "+err.Error())
+		writeError(w, CodeFileAccess, "delete: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	writeOK(w, map[string]string{"status": "deleted"})
 }
 
 // mkdirAllOwned 逐级创建目录，新建的目录 chown 给沙箱用户，保证容器内可写

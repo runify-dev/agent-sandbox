@@ -59,6 +59,8 @@ type ExecResult struct {
 	TimedOut   bool   `json:"timed_out"`
 	Truncated  bool   `json:"truncated"`
 	DurationMs int64  `json:"duration_ms"`
+	// 这次执行期间被白名单代理拦截的请求，同一项去重；没有时不返回这个字段
+	NeedsUserAction []userAction `json:"needs_user_action,omitempty"`
 }
 
 // sandboxKey 标识一个容器：scope 是数据归属（如用户），session 是其中一次对话，可以为空
@@ -69,8 +71,9 @@ type sandboxKey struct {
 
 // sandbox 对应一个常驻容器
 type sandbox struct {
-	mu          sync.Mutex // 保护 containerID
+	mu          sync.Mutex // 保护 containerID 和 ip
 	containerID string
+	ip          string    // 容器在沙箱网络里的 IP，代理按它识别请求来自哪个容器；非 proxy 模式为空
 	inflight    int       // 由 Manager.mu 保护
 	lastUsed    time.Time // 由 Manager.mu 保护
 }
@@ -81,7 +84,9 @@ type Manager struct {
 	mu        sync.Mutex
 	sandboxes map[sandboxKey]*sandbox
 
-	egressNets []*net.IPNet // proxy 模式下沙箱所在 internal 网络的网段
+	egressNets   []*net.IPNet   // proxy 模式下沙箱所在 internal 网络的网段
+	egressEvents *egressMonitor // 代理的拦截事件，按容器 IP 分发给正在执行的 exec
+	netIndex     *netIndex      // 容器 IP -> scope，代理据此查 scope 的网络授权
 }
 
 func NewManager(cfg *Config) (*Manager, error) {
@@ -89,7 +94,7 @@ func NewManager(cfg *Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{cfg: cfg, cli: cli, sandboxes: map[sandboxKey]*sandbox{}}, nil
+	return &Manager{cfg: cfg, cli: cli, sandboxes: map[sandboxKey]*sandbox{}, egressEvents: newEgressMonitor(), netIndex: newNetIndex()}, nil
 }
 
 // Init 检查镜像是否存在，并清理上次进程遗留的沙箱容器
@@ -185,6 +190,13 @@ func (m *Manager) containerNetwork() (string, []string) {
 }
 
 func (m *Manager) Exec(ctx context.Context, req *ExecRequest) (*ExecResult, error) {
+	// scope env 每次 exec 时读取，修改后下一次执行立即生效
+	scopeVals, secrets, err := m.scopeEnv(req.Scope)
+	if err != nil {
+		return nil, fmt.Errorf("load scope env: %w", err)
+	}
+	mk := newMasker(secrets)
+
 	key := sandboxKey{Scope: req.Scope, Session: req.Session}
 	s, err := m.acquire(key)
 	if err != nil {
@@ -192,21 +204,20 @@ func (m *Manager) Exec(ctx context.Context, req *ExecRequest) (*ExecResult, erro
 	}
 	defer m.release(s)
 
-	containerID, err := m.ensureContainer(ctx, key, s)
+	containerID, ip, err := m.ensureContainer(ctx, key, s)
 	if err != nil {
 		return nil, fmt.Errorf("prepare sandbox: %w", err)
 	}
+	// 执行期间收集这个容器被代理拦截的请求
+	actions, stopWatch := m.egressEvents.watch(ip)
+	defer stopWatch()
 
 	// timeout 会杀掉整个进程组，ffmpeg 之类的子进程也会一起结束
 	cmd := append([]string{"timeout", "-s", "KILL", strconv.Itoa(req.Timeout)}, interpreters[req.Language]...)
-	env := make([]string, 0, len(req.Env))
-	for k, v := range req.Env {
-		env = append(env, k+"="+v)
-	}
 	created, err := m.cli.ContainerExecCreate(ctx, containerID, container.ExecOptions{
 		User:         fmt.Sprintf("%d:%d", m.cfg.UID, m.cfg.GID),
 		WorkingDir:   m.cfg.MountTarget,
-		Env:          env,
+		Env:          execEnv(scopeVals, req.Env),
 		Cmd:          cmd,
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -229,16 +240,18 @@ func (m *Manager) Exec(ctx context.Context, req *ExecRequest) (*ExecResult, erro
 		_ = hj.CloseWrite()
 	}()
 
-	stdout := &cappedBuffer{limit: m.cfg.MaxOutputBytes}
-	stderr := &cappedBuffer{limit: m.cfg.MaxOutputBytes}
+	// 多采集最长 secret 的长度，先脱敏再截断，截断位置上的 secret 不会漏出半截
+	stdout := &cappedBuffer{limit: m.cfg.MaxOutputBytes + mk.extra()}
+	stderr := &cappedBuffer{limit: m.cfg.MaxOutputBytes + mk.extra()}
 	_, copyErr := stdcopy.StdCopy(stdout, stderr, hj.Reader)
 	elapsed := time.Since(start)
-	res := &ExecResult{
-		Stdout:     stdout.buf.String(),
-		Stderr:     stderr.buf.String(),
-		Truncated:  stdout.truncated || stderr.truncated,
-		DurationMs: elapsed.Milliseconds(),
-	}
+	res := &ExecResult{DurationMs: elapsed.Milliseconds()}
+	var outCut, errCut bool
+	res.Stdout, outCut = mk.apply(stdout.buf.String(), m.cfg.MaxOutputBytes)
+	res.Stderr, errCut = mk.apply(stderr.buf.String(), m.cfg.MaxOutputBytes)
+	res.Truncated = stdout.truncated || stderr.truncated || outCut || errCut
+	// 代理在拒绝连接时同步记录事件，程序拿到拒绝响应之前事件已经记下了
+	res.NeedsUserAction = actions.list()
 	if copyErr != nil {
 		var ne net.Error
 		if errors.As(copyErr, &ne) && ne.Timeout() {
@@ -371,31 +384,55 @@ func (m *Manager) release(s *sandbox) {
 	s.lastUsed = time.Now()
 }
 
-func (m *Manager) ensureContainer(ctx context.Context, key sandboxKey, s *sandbox) (string, error) {
+func (m *Manager) ensureContainer(ctx context.Context, key sandboxKey, s *sandbox) (id, ip string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.containerID != "" {
 		info, err := m.cli.ContainerInspect(ctx, s.containerID)
 		if err == nil && info.State != nil && info.State.Running {
-			return s.containerID, nil
+			if ip := m.sandboxIP(info); ip != "" {
+				s.ip = ip
+				m.netIndex.set(s.containerID, ip, key.Scope)
+			}
+			return s.containerID, s.ip, nil
 		}
 		slog.Warn("sandbox container not running, recreating", "scope", key.Scope, "session", key.Session,
 			"container_id", s.containerID)
 		m.removeContainer(s.containerID)
-		s.containerID = ""
+		s.containerID, s.ip = "", ""
 	}
-	id, err := m.createContainer(ctx, key)
+	id, err = m.createContainer(ctx, key)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.containerID = id
-	return id, nil
+	if m.cfg.Network == "proxy" {
+		if info, err := m.cli.ContainerInspect(ctx, id); err == nil {
+			s.ip = m.sandboxIP(info)
+			m.netIndex.set(id, s.ip, key.Scope)
+		}
+		if s.ip == "" {
+			slog.Warn("cannot get sandbox IP, blocked requests will not be reported", "container_id", id[:12])
+		}
+	}
+	return id, s.ip, nil
+}
+
+// sandboxIP 返回容器在沙箱网络里的 IP，非 proxy 模式返回空
+func (m *Manager) sandboxIP(info container.InspectResponse) string {
+	if m.cfg.Network != "proxy" || info.NetworkSettings == nil {
+		return ""
+	}
+	if ep := info.NetworkSettings.Networks[m.cfg.ProxyNetwork]; ep != nil {
+		return ep.IPAddress
+	}
+	return ""
 }
 
 func (m *Manager) resetContainer(s *sandbox, containerID string) {
 	s.mu.Lock()
 	if s.containerID == containerID {
-		s.containerID = ""
+		s.containerID, s.ip = "", ""
 	}
 	s.mu.Unlock()
 	m.removeContainer(containerID)
@@ -490,6 +527,8 @@ func (m *Manager) createContainer(ctx context.Context, key sandboxKey) (string, 
 }
 
 func (m *Manager) removeContainer(id string) {
+	// 先删除 IP 映射再删除容器：Docker 会把 IP 分给新容器，不能让旧 scope 的授权落到新容器上
+	m.netIndex.remove(id)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := m.cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}); err != nil {

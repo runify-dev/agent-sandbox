@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +36,9 @@ var hopHeaders = []string{
 }
 
 type egressProxy struct {
+	events      *egressMonitor // 记录拦截事件，exec 返回时放进 needs_user_action；可以为 nil
+	scopes      egressScopes   // 按来源 IP 找 scope、查 scope 的网络授权；可以为 nil
+	approvable  *hostRules     // SANDBOX_EGRESS_APPROVABLE
 	allowlist   []string
 	ports       map[string]bool
 	privateNets []*net.IPNet // 白名单里允许访问的内网地址段，比如内部 PyPI 镜像
@@ -40,8 +46,8 @@ type egressProxy struct {
 	transport   *http.Transport
 }
 
-func newEgressProxy(cfg *Config) *egressProxy {
-	p := &egressProxy{allowlist: cfg.EgressAllowlist, ports: cfg.EgressPorts, privateNets: cfg.EgressPrivateNets}
+func newEgressProxy(cfg *Config, events *egressMonitor, scopes egressScopes) *egressProxy {
+	p := &egressProxy{events: events, scopes: scopes, approvable: cfg.EgressApprovable, allowlist: cfg.EgressAllowlist, ports: cfg.EgressPorts, privateNets: cfg.EgressPrivateNets}
 	p.dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: p.checkDialAddr}
 	p.transport = &http.Transport{
 		DialContext:           p.dialer.DialContext,
@@ -59,24 +65,88 @@ func (p *egressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.IsAbs() && r.URL.Scheme == "http":
 		p.handleHTTP(w, r)
 	default:
-		http.Error(w, "sandbox egress proxy: only proxy requests are supported", http.StatusBadRequest)
+		p.fail(w, r, &egressDenial{code: CodeEgressBadRequest, msg: "only proxy requests are supported"}, false)
 	}
 }
 
-// checkTarget 校验 host:port 是否在白名单内
-func (p *egressProxy) checkTarget(hostport, defaultPort string) error {
+// egressDenial 是代理拒绝或者连不上目标的原因，code 见 response.go 的 5000x
+type egressDenial struct {
+	code       int
+	host       string
+	port       int
+	msg        string
+	approvable bool // 用户能否自己批准，见 checkAccess
+}
+
+func (d *egressDenial) Error() string { return d.msg }
+
+// splitTarget 拆出小写的域名和端口
+func splitTarget(hostport, defaultPort string) (string, string) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host, port = hostport, defaultPort
 	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return strings.TrimSuffix(strings.ToLower(host), "."), port
+}
+
+// checkTarget 校验 host:port 是否在白名单内，不通过时返回 *egressDenial
+func (p *egressProxy) checkTarget(hostport, defaultPort string) error {
+	host, port := splitTarget(hostport, defaultPort)
+	portNum, _ := strconv.Atoi(port)
 	if !p.ports[port] {
-		return fmt.Errorf("port %s is not allowed (SANDBOX_EGRESS_PORTS)", port)
+		return &egressDenial{code: CodeEgressPortDenied, host: host, port: portNum, msg: fmt.Sprintf(
+			"port %s is not allowed (SANDBOX_EGRESS_PORTS); do not retry, tell the user an administrator must allow %s:%s", port, host, port)}
 	}
 	if !matchAllowlist(host, p.allowlist) {
-		return fmt.Errorf("host %s is not in allowlist (SANDBOX_EGRESS_ALLOWLIST)", host)
+		return &egressDenial{code: CodeEgressHostDenied, host: host, port: portNum, msg: fmt.Sprintf(
+			"host %s is not in allowlist (SANDBOX_EGRESS_ALLOWLIST); do not retry, tell the user an administrator must allow %s", host, host)}
 	}
 	return nil
+}
+
+// checkAccess 在全局白名单之外再看请求来源所属 scope 的网络授权。
+// 不在白名单也没有授权时，如果认得出 scope、目标又在 SANDBOX_EGRESS_APPROVABLE 范围内，
+// 拦截事件标记为 approvable，业务后端可以问用户是否允许
+func (p *egressProxy) checkAccess(r *http.Request, hostport, defaultPort string) *egressDenial {
+	err := p.checkTarget(hostport, defaultPort)
+	if err == nil {
+		return nil
+	}
+	d := err.(*egressDenial)
+	if d.code != CodeEgressHostDenied || p.scopes == nil {
+		return d
+	}
+	client, _, _ := net.SplitHostPort(r.RemoteAddr)
+	scope := p.scopes.scopeOfIP(client)
+	if p.scopes.grantedTo(scope, d.host) {
+		return nil
+	}
+	switch {
+	case scope != "" && p.approvable.match(d.host):
+		d.approvable = true
+		d.msg = fmt.Sprintf("host %s is not in allowlist and has not been approved; do not retry, tell the user that %s needs to be allowed", d.host, d.host)
+	case p.approvable.enabled():
+		d.msg = fmt.Sprintf("host %s is not in allowlist and cannot be approved by the user (not in SANDBOX_EGRESS_APPROVABLE); do not retry, tell the user an administrator must allow %s", d.host, d.host)
+	}
+	return d
+}
+
+// dialDenial 把连接目标时的错误转成 egressDenial：解析到内网地址是 50003，其他是 50004
+func dialDenial(hostport, defaultPort string, err error) *egressDenial {
+	host, port := splitTarget(hostport, defaultPort)
+	portNum, _ := strconv.Atoi(port)
+	if errors.Is(err, errBlockedAddr) {
+		dest := "a private or reserved address"
+		var oe *net.OpError
+		if errors.As(err, &oe) && oe.Addr != nil {
+			if ip, _, e := net.SplitHostPort(oe.Addr.String()); e == nil {
+				dest = ip + ", a private or reserved address"
+			}
+		}
+		return &egressDenial{code: CodeEgressAddrDenied, host: host, port: portNum, msg: fmt.Sprintf(
+			"host %s resolves to %s, which sandboxes cannot reach", host, dest)}
+	}
+	return &egressDenial{code: CodeEgressUpstream, host: host, port: portNum, msg: fmt.Sprintf("cannot connect to %s:%s: %v", host, port, err)}
 }
 
 // checkDialAddr 在 connect 之前校验实际要连接的 IP
@@ -102,20 +172,68 @@ func (p *egressProxy) checkDialAddr(_, address string, _ syscall.RawConn) error 
 	return nil
 }
 
-func (p *egressProxy) deny(w http.ResponseWriter, r *http.Request, target string, err error) {
-	slog.Warn("egress denied", "client", r.RemoteAddr, "target", target, "reason", err.Error())
-	http.Error(w, "sandbox egress denied: "+err.Error(), http.StatusForbidden)
+// fail 把错误返回给沙箱里的程序，被白名单拦截时（5000x 中除 50004、50005 外）同时记录事件。
+//
+// HTTPS 走 CONNECT，客户端基本只显示状态行，看不到响应体，所以把错误码和原因写进状态行的
+// reason phrase，比如 Python requests 会报 "Tunnel connection failed: 403 sandbox egress denied [50001]: ..."。
+// 普通 HTTP 请求返回和 API 一样格式的 JSON。两种响应都带 X-Sandbox-Code 头。
+func (p *egressProxy) fail(w http.ResponseWriter, r *http.Request, d *egressDenial, tunnel bool) {
+	status, kind := http.StatusForbidden, "denied"
+	switch d.code {
+	case CodeEgressUpstream:
+		status, kind = http.StatusBadGateway, "error"
+	case CodeEgressBadRequest:
+		status, kind = http.StatusBadRequest, "error"
+	}
+	text := fmt.Sprintf("sandbox egress %s [%d]: %s", kind, d.code, d.msg)
+	slog.Warn("egress "+kind, "client", r.RemoteAddr, "host", d.host, "port", d.port, "code", d.code, "reason", d.msg)
+	if status == http.StatusForbidden {
+		client, _, _ := net.SplitHostPort(r.RemoteAddr)
+		p.events.report(client, userAction{Type: "egress", Code: d.code, Message: d.msg, Host: d.host, Port: d.port, Approvable: d.approvable})
+	}
+
+	body, _ := json.Marshal(response{Code: d.code, Message: text, Data: map[string]any{"host": d.host, "port": d.port}})
+	if tunnel {
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, buf, err := hj.Hijack(); err == nil {
+				// net/http 不能自定义 reason phrase，只能自己写状态行
+				fmt.Fprintf(buf, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nX-Sandbox-Code: %d\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+					status, reasonPhrase(text), d.code, len(body), body)
+				_ = buf.Flush()
+				_ = conn.Close()
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Sandbox-Code", strconv.Itoa(d.code))
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// reasonPhrase 只保留可打印的 ASCII，避免换行等字符破坏状态行
+func reasonPhrase(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	if len(b) > 400 {
+		b = append(b[:397], "..."...)
+	}
+	return string(b)
 }
 
 func (p *egressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	target := r.Host
-	if err := p.checkTarget(target, "443"); err != nil {
-		p.deny(w, r, target, err)
+	if d := p.checkAccess(r, target, "443"); d != nil {
+		p.fail(w, r, d, true)
 		return
 	}
 	upstream, err := p.dialer.DialContext(r.Context(), "tcp", target)
 	if err != nil {
-		p.deny(w, r, target, err)
+		p.fail(w, r, dialDenial(target, "443", err), true)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
@@ -164,8 +282,8 @@ func copyHalf(dst, src net.Conn) {
 
 func (p *egressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	target := r.URL.Host
-	if err := p.checkTarget(target, "80"); err != nil {
-		p.deny(w, r, target, err)
+	if d := p.checkAccess(r, target, "80"); d != nil {
+		p.fail(w, r, d, false)
 		return
 	}
 	out := r.Clone(r.Context())
@@ -175,11 +293,7 @@ func (p *egressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := p.transport.RoundTrip(out)
 	if err != nil {
-		if errors.Is(err, errBlockedAddr) {
-			p.deny(w, r, target, err)
-			return
-		}
-		http.Error(w, "sandbox egress proxy: "+err.Error(), http.StatusBadGateway)
+		p.fail(w, r, dialDenial(target, "80", err), false)
 		return
 	}
 	defer resp.Body.Close()
@@ -223,7 +337,7 @@ func rejectNetworks(nets []*net.IPNet, next http.Handler) http.Handler {
 		if ip := net.ParseIP(host); ip != nil {
 			for _, n := range nets {
 				if n.Contains(ip) {
-					writeError(w, http.StatusForbidden, "forbidden")
+					writeError(w, CodeForbidden, "forbidden")
 					return
 				}
 			}
@@ -242,4 +356,41 @@ func mustParseCIDRs(cidrs ...string) []*net.IPNet {
 		nets = append(nets, n)
 	}
 	return nets
+}
+
+// egressPolicy 是 GET /v1/egress 返回的网络策略，给业务后端和模型查询沙箱能访问哪些网站。
+// 不返回 SANDBOX_EGRESS_PRIVATE_CIDRS：放行的内网地址段属于内部网络信息
+type egressPolicy struct {
+	// proxy：只能访问白名单；none：完全断网；unrestricted：直接使用 Docker 网络，不做限制
+	Mode       string         `json:"mode"`
+	Allowlist  []string       `json:"allowlist"`  // 所有 scope 都能直接访问的域名，写法见 matchAllowlist
+	Approvable []string       `json:"approvable"` // 用户可以自己批准开通的范围（SANDBOX_EGRESS_APPROVABLE），[] 表示不能批准
+	Ports      []int          `json:"ports"`      // 允许访问的端口
+	Presets    []egressPreset `json:"presets"`    // 管理员配置的一组域名（比如 GitHub），还没有实现，目前为空
+}
+
+type egressPreset struct {
+	Name    string   `json:"name"`
+	Domains []string `json:"domains"`
+}
+
+func currentEgressPolicy(cfg *Config) egressPolicy {
+	p := egressPolicy{Allowlist: []string{}, Approvable: []string{}, Ports: []int{}, Presets: []egressPreset{}}
+	switch cfg.Network {
+	case "proxy":
+		p.Mode = "proxy"
+		p.Allowlist = append(p.Allowlist, cfg.EgressAllowlist...)
+		for port, ok := range cfg.EgressPorts {
+			if n, err := strconv.Atoi(port); ok && err == nil {
+				p.Ports = append(p.Ports, n)
+			}
+		}
+		slices.Sort(p.Ports)
+		p.Approvable = cfg.EgressApprovable.list()
+	case "none", "":
+		p.Mode = "none"
+	default:
+		p.Mode = "unrestricted"
+	}
+	return p
 }

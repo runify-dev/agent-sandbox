@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +24,9 @@ type Config struct {
 	EgressAllowlist   []string        // proxy 模式下允许访问的域名，支持 *.example.com
 	EgressPorts       map[string]bool // proxy 模式下允许访问的端口
 	EgressPrivateNets []*net.IPNet    // proxy 模式下额外允许访问的内网地址段（如内部镜像源）
+	EgressApprovable  *hostRules      // SANDBOX_EGRESS_APPROVABLE：用户可以自己批准开通的范围，为空时不开启用户授权
+	EgressGrantTTL    time.Duration   // 网络授权默认有效期，授权 * 时默认最多 1 天
+	EgressGrantMaxTTL time.Duration   // 网络授权有效期上限
 	ProxyListen       string          // 白名单代理监听地址
 	ProxyNetwork      string          // 沙箱容器接入的 internal 网络
 	ProxyURL          string          // 沙箱容器内访问代理的地址
@@ -43,6 +47,8 @@ type Config struct {
 	MaxTimeout     int           // 单次执行最大超时（秒）
 	MaxOutputBytes int           // stdout / stderr 各自的最大返回字节数
 	MaxUploadBytes int64         // 单个上传文件的最大字节数
+
+	SecretKey []byte // 加密 secret 环境变量的 AES-256 密钥，为空时不能保存 secret
 }
 
 func loadConfig() (*Config, error) {
@@ -69,13 +75,15 @@ func loadConfig() (*Config, error) {
 		MaxOutputBytes:  envInt("SANDBOX_MAX_OUTPUT_KB", 1024, &errs) * 1024,
 		MaxUploadBytes:  int64(envInt("SANDBOX_MAX_UPLOAD_MB", 2048, &errs)) << 20,
 
-		EgressAllowlist: splitList(envStr("SANDBOX_EGRESS_ALLOWLIST", "pypi.org,files.pythonhosted.org,registry.npmjs.org")),
-		EgressPorts:     map[string]bool{},
-		ProxyListen:     envStr("SANDBOX_PROXY_LISTEN", ":3128"),
-		ProxyNetwork:    envStr("SANDBOX_PROXY_NETWORK", "agent-sandbox-egress"),
-		ProxyURL:        envStr("SANDBOX_PROXY_URL", "http://sandbox-egress-proxy:3128"),
-		PipIndexURL:     os.Getenv("SANDBOX_PIP_INDEX_URL"),
-		NpmRegistry:     os.Getenv("SANDBOX_NPM_REGISTRY"),
+		EgressAllowlist:   splitList(envStr("SANDBOX_EGRESS_ALLOWLIST", "pypi.org,files.pythonhosted.org,registry.npmjs.org")),
+		EgressPorts:       map[string]bool{},
+		EgressGrantTTL:    envDuration("SANDBOX_EGRESS_GRANT_TTL", 30*24*time.Hour, &errs),
+		EgressGrantMaxTTL: envDuration("SANDBOX_EGRESS_GRANT_MAX_TTL", 30*24*time.Hour, &errs),
+		ProxyListen:       envStr("SANDBOX_PROXY_LISTEN", ":3128"),
+		ProxyNetwork:      envStr("SANDBOX_PROXY_NETWORK", "agent-sandbox-egress"),
+		ProxyURL:          envStr("SANDBOX_PROXY_URL", "http://sandbox-egress-proxy:3128"),
+		PipIndexURL:       os.Getenv("SANDBOX_PIP_INDEX_URL"),
+		NpmRegistry:       os.Getenv("SANDBOX_NPM_REGISTRY"),
 	}
 	for _, p := range splitList(envStr("SANDBOX_EGRESS_PORTS", "80,443")) {
 		cfg.EgressPorts[p] = true
@@ -88,11 +96,26 @@ func loadConfig() (*Config, error) {
 		}
 		cfg.EgressPrivateNets = append(cfg.EgressPrivateNets, n)
 	}
+	approvable, err := parseHostRules(splitList(os.Getenv("SANDBOX_EGRESS_APPROVABLE")))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("SANDBOX_EGRESS_APPROVABLE: %w", err))
+	}
+	cfg.EgressApprovable = approvable
+	if cfg.EgressGrantTTL <= 0 || cfg.EgressGrantMaxTTL < cfg.EgressGrantTTL {
+		errs = append(errs, errors.New("SANDBOX_EGRESS_GRANT_TTL must be > 0 and <= SANDBOX_EGRESS_GRANT_MAX_TTL"))
+	}
 	forwards, err := parseTCPForwards(os.Getenv("SANDBOX_TCP_FORWARDS"), cfg.Listen, cfg.ProxyListen)
 	if err != nil {
 		errs = append(errs, err)
 	}
 	cfg.TCPForwards = forwards
+	if v := os.Getenv("SANDBOX_SECRET_KEY"); v != "" {
+		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
+		if err != nil || len(key) != 32 {
+			errs = append(errs, errors.New("SANDBOX_SECRET_KEY must be 32 bytes encoded as base64 (openssl rand -base64 32)"))
+		}
+		cfg.SecretKey = key
+	}
 	if len(cfg.APIKey) < 16 {
 		errs = append(errs, errors.New("SANDBOX_API_KEY is required and must be at least 16 characters"))
 	}

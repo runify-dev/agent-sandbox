@@ -143,11 +143,12 @@ def _call(method: str, scope: str, session: str | None, rel: str, params: dict |
         headers={"X-API-Key": SANDBOX_API_KEY},
         timeout=60,
     )
+    # 统一响应：HTTP 状态码永远是 200，code 为 0 表示成功，否则 message 是写给模型看的错误信息
     try:
-        data = resp.json()
-    except ValueError:
-        data = {"error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
-    return resp.status_code, data
+        body = resp.json()
+        return body["code"], body["data"], body["message"]
+    except (ValueError, KeyError, TypeError):
+        return -1, None, f"HTTP {resp.status_code}: {resp.text[:200]}"
 
 
 def read_file(scope: str, session: str | None, path: str, offset: int | None = None, limit: int | None = None) -> str:
@@ -158,11 +159,11 @@ def read_file(scope: str, session: str | None, path: str, offset: int | None = N
             params["offset"] = offset
         if limit:
             params["limit"] = limit
-        status, data = _call("GET", scope, session, rel, params=params)
+        code, data, message = _call("GET", scope, session, rel, params=params)
     except (ValueError, requests.RequestException) as e:
         return f"Error: {e}"
-    if status != 200:
-        return f"Error: {data.get('error', status)}"
+    if code != 0:
+        return f"Error: {message}"
     if data["total_lines"] == 0:
         return "(empty file)"
     text = data["content"]
@@ -177,11 +178,11 @@ def read_file(scope: str, session: str | None, path: str, offset: int | None = N
 def edit_file(scope: str, session: str | None, path: str, edits: list) -> str:
     try:
         rel, session = _resolve(path, session)
-        status, data = _call("PATCH", scope, session, rel, body={"edits": edits})
+        code, data, message = _call("PATCH", scope, session, rel, body={"edits": edits})
     except (ValueError, requests.RequestException) as e:
         return f"Error: {e}"
-    if status != 200:
-        return f"Error: {data.get('error', status)}"
+    if code != 0:
+        return f"Error: {message}"
     diff = data["diff"] or "(file unchanged)"
     if data["diff_truncated"]:
         diff += "\n(diff truncated)"
