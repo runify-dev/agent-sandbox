@@ -34,6 +34,7 @@ ctx —— 上下文工具集（只用 Python 标准库，单文件）
     CTX_USER_ROOT   用户目录，默认 /opt/user（不存在时没有用户级）
     CTX_USER_HOME   用户级数据目录，默认 $CTX_USER_ROOT/.context
     CTX_USER        当前用户，默认空
+    CTX_JOURNAL     命令日志文件，默认 $CTX_ROOT/.journal.jsonl（沙箱服务自动写入，ctx 只读，见 journal）
 """
 
 import argparse
@@ -1154,6 +1155,160 @@ def reset(scope="session", confirm=False):
 # 命令行
 # ---------------------------------------------------------------------------
 
+# ---------- 命令日志（只读） ----------
+# 沙箱服务在每次 run_command / 文件操作前后自动追加 $CTX_ROOT/.journal.jsonl（服务端 journal.go），
+# 模型和 ctx 都不写这个文件。agent 异常退出、没来得及记 ctx 时，用它恢复"上次实际做到了哪一步"。
+
+_FILE_EVENTS = {"file_write": "写文件", "file_edit": "编辑", "file_delete": "删除", "file_read": "读取"}
+
+
+def _journal_path():
+    p = os.environ.get("CTX_JOURNAL")
+    return os.path.abspath(p) if p else os.path.join(_session_root(), ".journal.jsonl")
+
+
+def _journal_items():
+    """读日志，exec_start / exec_end 按 id 合并成一条；按开始顺序编号（#1 起）。"""
+    path = _journal_path()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except (IOError, OSError):
+        return path, []
+    items, execs = [], {}
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue  # 轮转或写到一半的行
+        if not isinstance(e, dict):
+            continue
+        ev = e.get("event")
+        if ev == "exec_start":
+            it = {"type": "exec", "id": e.get("id", ""), "ts": e.get("ts", ""), "language": e.get("language", ""),
+                  "code": e.get("code", ""), "code_truncated": bool(e.get("code_truncated")),
+                  "timeout": e.get("timeout"), "finished": False}
+            execs[it["id"]] = it
+            items.append(it)
+        elif ev == "exec_end":
+            it = execs.get(e.get("id", ""))
+            if it is None:  # 开始记录被轮转掉了
+                continue
+            it["finished"] = True
+            for k in ("exit_code", "timed_out", "duration_ms", "stdout", "stderr", "output_truncated",
+                      "blocked", "error"):
+                if k in e:
+                    it[k] = e[k]
+        elif ev in _FILE_EVENTS:
+            it = {"type": ev, "id": e.get("id", ""), "ts": e.get("ts", ""), "path": e.get("path", "")}
+            for k in ("size", "replacements", "lines"):
+                if k in e:
+                    it[k] = e[k]
+            items.append(it)
+    for i, it in enumerate(items):
+        it["n"] = i + 1
+    # 最后一条没有结束记录的命令可能正在执行（通常就是调用 ctx journal 的这条）
+    for it in reversed(items):
+        if it["type"] == "exec":
+            if not it["finished"]:
+                it["running"] = True
+            break
+    return path, items
+
+
+def _exec_failed(it):
+    return it["type"] == "exec" and not it.get("running") and (
+        not it["finished"] or it.get("error") or it.get("timed_out") or it.get("exit_code", 0) != 0)
+
+
+def journal(n=20, failed=False, execs_only=False, ref=None):
+    """查看命令日志。ref 为编号（#12 / 12）或日志里的 id 时返回那一条的完整记录。"""
+    path, items = _journal_items()
+    if ref is not None:
+        r = str(ref).lstrip("#")
+        hit = [it for it in items if str(it["n"]) == r or it["id"] == r]
+        if not hit:
+            raise ValueError("命令日志里没有 %s" % ref)
+        return {"path": path, "total": len(items), "items": hit}
+    sel = items
+    if execs_only or failed:
+        sel = [it for it in sel if it["type"] == "exec"]
+    if failed:
+        sel = [it for it in sel if _exec_failed(it)]
+    if n and n > 0:
+        sel = sel[-n:]
+    return {"path": path, "total": len(items), "items": sel}
+
+
+def _fmt_journal_time(ts):
+    # 2026-12-09T10:21:33.123Z → 12-09 10:21:33（UTC）
+    return ts[5:19].replace("T", " ") if len(ts) >= 19 else ts
+
+
+def _fmt_size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%d%s" if unit == "B" else "%.1f%s") % (n, unit)
+        n /= 1024.0
+
+
+def _exec_status(it):
+    if it.get("running"):
+        return "执行中"
+    if not it["finished"]:
+        return "未完成"
+    if it.get("error"):
+        return "出错"
+    if it.get("timed_out"):
+        return "超时"
+    s = "exit=%s" % it.get("exit_code", "?")
+    if it.get("duration_ms") is not None:
+        s += " %.1fs" % (it["duration_ms"] / 1000.0)
+    return s
+
+
+def _fmt_journal_line(it):
+    head = "#%d %s " % (it["n"], _fmt_journal_time(it["ts"]))
+    if it["type"] != "exec":
+        s = head + "%s %s" % (_FILE_EVENTS[it["type"]], it["path"])
+        if "size" in it:
+            s += " (%s)" % _fmt_size(it["size"])
+        if "replacements" in it:
+            s += " (%d 处)" % it["replacements"]
+        if "lines" in it:
+            s += " 行 %s" % it["lines"]
+        return s
+    code = it["code"].strip("\n")
+    first = code.split("\n", 1)[0]
+    if len(first) > 120:
+        first = first[:120] + "…"
+    more = code.count("\n")
+    if more:
+        first += "  …(+%d 行)" % more
+    s = head + "%s [%s] %s" % (it["language"], _exec_status(it), first)
+    if it.get("blocked"):
+        s += "  被拦截: " + ",".join(it["blocked"])
+    return s
+
+
+def _fmt_journal_detail(it):
+    out = [_fmt_journal_line(it), "id: %s" % it["id"]]
+    if it["type"] != "exec":
+        return "\n".join(out)
+    out.append("--- 命令%s ---" % ("（只记录了开头）" if it.get("code_truncated") else ""))
+    out.append(it["code"].rstrip("\n"))
+    for k, label in (("stdout", "stdout"), ("stderr", "stderr")):
+        if it.get(k):
+            out.append("--- %s%s ---" % (label, "（只保留结尾）" if it.get("output_truncated") else ""))
+            out.append(it[k].rstrip("\n"))
+    if it.get("error"):
+        out.append("--- 错误 ---")
+        out.append(it["error"])
+    if not it["finished"] and not it.get("running"):
+        out.append("（没有结束记录：执行中服务重启、容器被重置或 agent 中断，结果未知，需要时重新检查或重跑）")
+    return "\n".join(out)
+
+
 def _fmt_entry(d, show_score=False):
     head = "#%s %s" % (d["id"], d["kind"])
     if d.get("scope") == "user":
@@ -1298,6 +1453,12 @@ def main(argv=None):
 
     sub.add_parser("kinds", help="列出可用的类型")
 
+    jn = sub.add_parser("journal", help="查看命令日志（沙箱自动记录的每条命令和文件操作，只读）")
+    jn.add_argument("ref", nargs="?", default=None, help="编号（如 12）或 id：看这一条的完整命令和输出")
+    jn.add_argument("-n", "--tail", type=int, default=20, help="显示最近几条，默认 20；0 表示全部")
+    jn.add_argument("--failed", action="store_true", help="只看失败、超时、出错和没有结束记录的命令")
+    jn.add_argument("--execs", action="store_true", help="只看命令，不看文件操作")
+
     args = p.parse_args(argv)
     try:
         if args.cmd == "add":
@@ -1362,6 +1523,16 @@ def main(argv=None):
         elif args.cmd == "reset":
             res = reset(scope=args.scope, confirm=args.yes)
             text = "已清空 %s 级上下文" % res["reset"]
+        elif args.cmd == "journal":
+            res = journal(n=args.tail, failed=args.failed, execs_only=args.execs, ref=args.ref)
+            if args.ref is not None:
+                text = "\n\n".join(_fmt_journal_detail(it) for it in res["items"])
+            elif not res["total"]:
+                text = "（还没有命令日志：%s）" % res["path"]
+            else:
+                shown = res["items"]
+                text = "命令日志 %s：共 %d 条，显示 %d 条\n" % (res["path"], res["total"], len(shown)) + \
+                       ("\n".join(_fmt_journal_line(it) for it in shown) or "（没有符合条件的记录）")
         elif args.cmd == "kinds":
             res = KINDS
             text = "\n".join("%-11s %s" % kv for kv in KINDS.items())

@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
         os.makedirs(self.user_root)
         os.environ["CTX_ROOT"] = self.root
         os.environ["CTX_USER_ROOT"] = self.user_root
-        for k in ("CTX_HOME", "CTX_USER_HOME", "CTX_USER"):
+        for k in ("CTX_HOME", "CTX_USER_HOME", "CTX_USER", "CTX_JOURNAL"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -294,6 +294,72 @@ class TestMaintenance(Base):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(ctx.main(["add", "x", "-k", "fact", "--supersedes", "999"]), 1)
                 self.assertEqual(ctx.main(["reset", "--scope", "user"]), 1)
+
+
+class TestJournal(Base):
+    def write(self, *events):
+        import json
+        with open(os.path.join(self.root, ".journal.jsonl"), "a") as fh:
+            for e in events:
+                fh.write((e if isinstance(e, str) else json.dumps(e, ensure_ascii=False)) + "\n")
+
+    def test_empty(self):
+        res = ctx.journal()
+        self.assertEqual(res["total"], 0)
+        self.assertTrue(res["path"].endswith(os.path.join("workspace", ".journal.jsonl")))
+
+    def test_merge_number_and_filters(self):
+        self.write(
+            {"id": "a", "ts": "2026-12-09T10:00:01.000Z", "event": "exec_start", "language": "bash", "code": "ls"},
+            {"id": "a", "ts": "2026-12-09T10:00:02.000Z", "event": "exec_end", "exit_code": 0, "duration_ms": 5},
+            {"id": "f", "ts": "2026-12-09T10:00:03.000Z", "event": "file_write", "path": "gen.py", "size": 10},
+            {"id": "b", "ts": "2026-12-09T10:00:04.000Z", "event": "exec_start", "language": "bash", "code": "python3 gen.py"},
+            {"id": "b", "ts": "2026-12-09T10:00:05.000Z", "event": "exec_end", "exit_code": 1, "stderr": "KeyError"},
+            "{broken",
+            {"id": "c", "ts": "2026-12-09T10:00:06.000Z", "event": "exec_start", "language": "bash", "code": "sleep 999"},
+            {"id": "z", "ts": "2026-12-09T10:00:06.500Z", "event": "exec_end", "exit_code": 0},  # 开始记录已被轮转
+            {"id": "d", "ts": "2026-12-09T10:00:07.000Z", "event": "exec_start", "language": "bash", "code": "ctx journal"},
+        )
+        res = ctx.journal()
+        self.assertEqual(res["total"], 5)
+        self.assertEqual([it["n"] for it in res["items"]], [1, 2, 3, 4, 5])
+        a, f, b, c, d = res["items"]
+        self.assertTrue(a["finished"])
+        self.assertEqual(b["stderr"], "KeyError")
+        self.assertFalse(c["finished"])
+        self.assertNotIn("running", c)
+        self.assertTrue(d["running"])  # 最后一条没结束的命令视为正在执行
+        # --failed：失败的和没有结束记录的，不含正在执行的
+        self.assertEqual([it["id"] for it in ctx.journal(failed=True)["items"]], ["b", "c"])
+        self.assertEqual([it["id"] for it in ctx.journal(execs_only=True, n=2)["items"]], ["c", "d"])
+        self.assertEqual(ctx.journal(ref="#3")["items"][0]["id"], "b")
+        self.assertEqual(ctx.journal(ref="f")["items"][0]["n"], 2)
+        with self.assertRaises(ValueError):
+            ctx.journal(ref="99")
+
+    def test_cli(self):
+        self.write(
+            {"id": "a", "ts": "2026-12-09T10:00:01.000Z", "event": "exec_start", "language": "bash",
+             "code": "python3 gen.py\necho ok"},
+            {"id": "a", "ts": "2026-12-09T10:00:02.000Z", "event": "exec_end", "exit_code": 0, "duration_ms": 1500,
+             "stdout": "ok\n"},
+            {"id": "e", "ts": "2026-12-09T10:00:03.000Z", "event": "file_edit", "path": "gen.py", "replacements": 2},
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(ctx.main(["journal"]), 0)
+            self.assertEqual(ctx.main(["journal", "1"]), 0)
+        out = buf.getvalue()
+        self.assertIn("#1 12-09 10:00:01 bash [exit=0 1.5s] python3 gen.py  …(+1 行)", out)
+        self.assertIn("#2 12-09 10:00:03 编辑 gen.py (2 处)", out)
+        self.assertIn("--- stdout ---\nok", out)
+
+    def test_custom_path(self):
+        p = os.path.join(self.base, "j.jsonl")
+        with open(p, "w") as fh:
+            fh.write('{"id":"x","ts":"t","event":"file_delete","path":"a.txt"}\n')
+        os.environ["CTX_JOURNAL"] = p
+        self.assertEqual(ctx.journal()["items"][0]["path"], "a.txt")
 
 
 if __name__ == "__main__":

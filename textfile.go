@@ -172,6 +172,9 @@ func handleReadText(m *Manager, w http.ResponseWriter, r *http.Request) {
 		sb.WriteString(entry)
 		end = i + 1
 	}
+	m.journalFileOp(t, "file_read", filepath.ToSlash(t.Rel), func(e *journalEntry) {
+		e.Lines = fmt.Sprintf("%d-%d/%d", offset, end, total)
+	})
 	writeOK(w, map[string]any{
 		"path":        filepath.ToSlash(t.Rel),
 		"content":     sb.String(),
@@ -354,6 +357,7 @@ func handleEdit(m *Manager, w http.ResponseWriter, r *http.Request) {
 	}
 	// 对修改前后的内容脱敏后再算 diff：脱敏不改变行数，diff 的行号仍然正确，截断时也不会漏出半截 secret
 	diff, truncated := unifiedDiff(filepath.ToSlash(rel), mk.mask(before), mk.mask(after))
+	m.journalFileOp(t, "file_edit", filepath.ToSlash(rel), func(e *journalEntry) { e.Replacements = &replacements })
 	writeOK(w, map[string]any{
 		"path":           filepath.ToSlash(rel),
 		"replacements":   replacements,

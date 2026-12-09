@@ -197,6 +197,14 @@ func (m *Manager) Exec(ctx context.Context, req *ExecRequest) (*ExecResult, erro
 	}
 	mk := newMasker(secrets)
 
+	// 先记下命令再执行：执行中服务重启或容器被重置，日志里也能看到这条没跑完的命令，见 journal.go
+	jid := m.journalExecStart(req, mk)
+	res, err := m.exec(ctx, req, scopeVals, mk)
+	m.journalExecEnd(req, jid, mk, res, err)
+	return res, err
+}
+
+func (m *Manager) exec(ctx context.Context, req *ExecRequest, scopeVals map[string]string, mk *masker) (*ExecResult, error) {
 	key := sandboxKey{Scope: req.Scope, Session: req.Session}
 	s, err := m.acquire(key)
 	if err != nil {

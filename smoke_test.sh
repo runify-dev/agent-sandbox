@@ -103,6 +103,12 @@ ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx add \"orders ta
 check "ctx recall merges session + user" '"stdout":"#s #u' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
 check "ctx other session sees user level only" '"stdout":"#u' "$(ex '{"scope":"a","session":"chatB","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
 check "ctx no session is user level" '"stdout":"#u' "$(ex '{"scope":"a","language":"bash","code":"ctx recall \"sales orders east region\" | grep -oE \"^#[su]\" | sort | tr \"\\n\" \" \""}')"
+# 命令日志：服务端自动记录，沙箱用户只能读，ctx journal 查看
+ex '{"scope":"a","session":"chatA","language":"bash","code":"echo journal-marker; exit 3"}' >/dev/null
+check "journal records exec" 'journal-marker' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx journal --failed"}')"
+check "journal keeps exit code" 'exit=3' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"ctx journal --failed"}')"
+check "journal read-only for sandbox" 'RO' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"echo x >> .journal.jsonl 2>/dev/null || echo R\"O\""}')"
+check "journal per session" '"stdout":"1\n' "$(ex '{"scope":"a","session":"chatJ","language":"bash","code":"ctx journal -n 0 | grep -c \"^#\""}')"
 check "purge session" '"removed"' "$(curl -s -X DELETE "$B/v1/scopes/a/sessions/chatA?purge=true" -H "$H")"
 check "purged session data gone" "30003" "$(code "$B/v1/files/a/deck.pptx?session=chatA" -H "$H")"
 check "other session untouched" 'abc' "$(curl -s "$B/v1/files/a/in.txt?session=chatB" -H "$H")"

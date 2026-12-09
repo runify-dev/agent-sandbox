@@ -58,6 +58,7 @@
 | `compact(keep, scope)` | `compact --keep 200 --scope session` | 条目过多时归档低价值的 |
 | `stats()` / `export(fmt, scope)` | `stats` / `export --scope user` | 统计 / 导出 |
 | `reset(scope, confirm)` | `reset --scope session --yes` | 清空某一级（不可恢复，必须指定级别） |
+| `journal(n, failed, execs_only, ref)` | `journal` / `journal -n 50 --failed --execs` / `journal 12` | 查看命令日志（只读），见下文 |
 
 所有命令加 `--json`（放在子命令前：`ctx --json recall ...`）输出 JSON。
 内容很长或包含引号时用标准输入：`ctx add -k fact <<'EOF' ... EOF`。
@@ -73,6 +74,18 @@
 | `CTX_USER_ROOT` | `/opt/user`（不存在时没有用户级） | 用户目录 |
 | `CTX_USER_HOME` | `$CTX_USER_ROOT/.context` | 用户级数据目录 |
 | `CTX_USER` | 空 | 当前用户；可以由业务后端在 exec 的 `env` 里传 |
+| `CTX_JOURNAL` | `$CTX_ROOT/.journal.jsonl` | 命令日志文件 |
+
+## 命令日志（journal）
+
+沙箱服务在每次 `run_command` 和文件操作前后自动追加 `$CTX_ROOT/.journal.jsonl`（服务端 `journal.go`，格式见 README 的"命令日志"）。模型和 ctx 都不写这个文件，ctx 只负责读：
+
+- `ctx journal`：最近 20 条（`-n 0` 全部），每条一行：编号、时间（UTC）、语言、状态、命令第一行；文件操作显示路径
+- 状态：`exit=N 耗时`、`超时`、`出错`、`未完成`（没有结束记录，结果未知）、`执行中`（最后一条没结束的命令，通常就是这次调用 `ctx journal` 的命令）
+- `--failed` 只看失败、超时、出错和未完成的命令；`--execs` 不看文件操作
+- `ctx journal 12`（编号或日志里的 id）：这一条的完整命令、stdout / stderr 结尾和错误
+
+命令日志是原始流水，不参与 `recall`，也不会被 `index`（以 `.` 开头的文件不建索引）。从日志里得出的结论由模型自己 `ctx add` 记下来。
 
 ## 测试
 

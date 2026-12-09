@@ -48,6 +48,9 @@ type Config struct {
 	MaxOutputBytes int           // stdout / stderr 各自的最大返回字节数
 	MaxUploadBytes int64         // 单个上传文件的最大字节数
 
+	// 命令日志 .journal.jsonl 的大小上限，超过时只保留后一半；0 表示不记录，见 journal.go
+	JournalMaxBytes int64
+
 	SecretKey []byte // 加密 secret 环境变量的 AES-256 密钥，为空时不能保存 secret
 }
 
@@ -74,6 +77,7 @@ func loadConfig() (*Config, error) {
 		MaxTimeout:      envInt("SANDBOX_MAX_TIMEOUT", 600, &errs),
 		MaxOutputBytes:  envInt("SANDBOX_MAX_OUTPUT_KB", 1024, &errs) * 1024,
 		MaxUploadBytes:  int64(envInt("SANDBOX_MAX_UPLOAD_MB", 2048, &errs)) << 20,
+		JournalMaxBytes: int64(envInt("SANDBOX_JOURNAL_MAX_KB", 5120, &errs)) << 10,
 
 		EgressAllowlist:   splitList(envStr("SANDBOX_EGRESS_ALLOWLIST", "pypi.org,files.pythonhosted.org,registry.npmjs.org")),
 		EgressPorts:       map[string]bool{},

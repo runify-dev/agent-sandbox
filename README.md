@@ -233,6 +233,17 @@ curl -X PUT http://127.0.0.1:8090/v1/scopes/u1/env/OPENAI_API_KEY -H "X-API-Key:
 
 成功时返回 `{"status": "removed"}`；有正在执行的任务时返回 `20004`。
 
+### 命令日志
+
+服务端自动把每次 exec 和文件操作追加到工作目录下的 `.journal.jsonl`（带 session 时是对话目录，容器里的 `/opt/workspace/.journal.jsonl`；不带时是 scope 的长期空间）。agent 异常退出、没来得及把进展写进 ctx 时，接手的对话可以用 `ctx journal` 看到上次实际执行了什么、做到哪一步。
+
+- exec 执行前先写 `exec_start`（命令），结束后写 `exec_end`（退出码、耗时、stdout/stderr 结尾、被拦截的请求、错误）。只有 start 没有 end 的命令说明执行中服务重启、容器被重置或请求中断
+- 文件接口记录 `file_write` / `file_edit` / `file_read` / `file_delete`，只记路径、大小、替换次数、读取的行范围，不记内容
+- 命令、输出、错误都先用 secret 脱敏；命令最多记 8KB，输出各保留最后 2KB
+- 文件属于服务进程、权限 0644，沙箱用户只能读；被删除或换成符号链接、硬链接、自己的文件时，下次写入会重建
+- 超过 `SANDBOX_JOURNAL_MAX_KB` 时只保留后一半；删除对话目录时一起删除
+- 写日志失败只记 warn 日志，不影响请求
+
 ### 文件接口
 
 `{path}` 是相对路径。带 `?session=<session>` 时操作这个对话的目录（容器里的 `/opt/workspace`），不带时操作 scope 的长期空间（容器里的 `/opt/user`）。所有操作都通过 `os.Root` 限制在对应目录内，`../` 和指向目录外的符号链接都会被拒绝。
@@ -475,6 +486,7 @@ def download_from_sandbox(scope: str, session: str | None, path: str, dest: str)
 | `SANDBOX_MAX_TIMEOUT` | `600` | 最大执行超时（秒），视频处理可以适当调大 |
 | `SANDBOX_MAX_OUTPUT_KB` | `1024` | stdout / stderr 各自最多返回多少 KB |
 | `SANDBOX_MAX_UPLOAD_MB` | `2048` | 单个上传文件的大小上限 |
+| `SANDBOX_JOURNAL_MAX_KB` | `5120` | 命令日志 `.journal.jsonl` 的大小上限，超过时只保留后一半；`0` 表示不记录，见[命令日志](#命令日志) |
 | `SANDBOX_EGRESS_ALLOWLIST` | `pypi.org,files.pythonhosted.org,registry.npmjs.org` | proxy 模式下允许访问的域名，逗号分隔 |
 | `SANDBOX_EGRESS_PORTS` | `80,443` | proxy 模式下允许访问的端口 |
 | `SANDBOX_EGRESS_PRIVATE_CIDRS` | 空 | 额外允许访问的内网地址段，如内部镜像源 `10.1.2.3/32` |

@@ -126,6 +126,7 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 		writeError(w, CodeFileAccess, "save file: "+err.Error())
 		return
 	}
+	m.journalFileOp(t, "file_write", filepath.ToSlash(rel), func(e *journalEntry) { e.Size = &n })
 	writeOK(w, map[string]any{"path": filepath.ToSlash(rel), "size": n})
 }
 
@@ -218,6 +219,7 @@ func handleDeleteFile(m *Manager, w http.ResponseWriter, r *http.Request) {
 		writeError(w, CodeFileAccess, "delete: "+err.Error())
 		return
 	}
+	m.journalFileOp(t, "file_delete", filepath.ToSlash(rel), nil)
 	writeOK(w, map[string]string{"status": "deleted"})
 }
 
