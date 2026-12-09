@@ -22,6 +22,12 @@
 
 不传 session 调用沙箱时，`/opt/workspace` 和 `/opt/user` 是同一个目录，这时只有一个库，所有条目都按用户级处理。
 
+用户的长期记忆全部放在用户级，不再单独维护 `MEMORY.md`：
+- 长期偏好和规范用置顶的用户级条目（`-k preference --scope user --pin`），每个对话的每次召回都会带上。置顶先占用召回的字数预算，提示词要求控制在 15 条左右
+- 环境事实、经验不置顶，按问题召回
+- 技能（`/opt/user/skills`）和长篇笔记（`/opt/user/notes`）是文件，`ctx index skills notes --scope user` 建一次索引后按问题召回，之后自动跟上文件的增加和修改
+- 旧版本留下的 `/opt/user/MEMORY.md` 由模型迁移成用户级条目后改名为 `MEMORY.md.migrated`，见 `docs/agent-prompt.md`
+
 ## 召回规则（"只召回对当前用户有用的"）
 
 | 规则 | 说明 |
