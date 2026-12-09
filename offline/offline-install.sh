@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Agent Sandbox 离线安装 / 升级（Linux，需要 root，宿主机已装好 Docker 和 Docker Compose v2）
+#
+#   sudo ./offline-install.sh
+#
+# 可用环境变量（写在 sudo 后面，如 sudo SANDBOX_BIND=0.0.0.0 ./offline-install.sh）：
+#   INSTALL_DIR / DATA_DIR / SANDBOX_BIND / SANDBOX_PORT，含义同 install.sh
+#
+# @VERSION@ / @ARCH@ 由 offline/build.sh 打包时替换。
+set -euo pipefail
+
+VERSION="@VERSION@"
+ARCH="@ARCH@"
+cd "$(dirname "$0")"
+
+log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "请使用 root 运行：sudo ./offline-install.sh"
+case "$ARCH:$(uname -m)" in
+  amd64:x86_64 | amd64:amd64 | arm64:aarch64 | arm64:arm64) ;;
+  *) die "这个离线包只包含 linux/$ARCH 镜像，当前机器是 $(uname -m)" ;;
+esac
+command -v docker >/dev/null 2>&1 || die "未检测到 Docker。离线环境请先手动安装 Docker（含 Compose v2 插件）"
+docker info >/dev/null 2>&1 || die "Docker 未运行"
+docker compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（docker compose 命令）"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  log "校验文件完整性"
+  sha256sum -c SHA256SUMS
+fi
+
+log "导入镜像（运行时镜像较大，需要几分钟）"
+docker load -i images.tar.gz
+
+log "安装 Agent Sandbox $VERSION"
+VERSION="$VERSION" AGENT_SANDBOX_SKIP_PULL=1 bash ./install.sh
