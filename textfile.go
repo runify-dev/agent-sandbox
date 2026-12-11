@@ -350,7 +350,7 @@ func handleEdit(m *Manager, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if after != before {
-		if err := m.replaceFile(root, rel, after, fi.Mode().Perm()); err != nil {
+		if err := m.replaceFile(root, rel, after, fileModeFor(t, fi.Mode().Perm())); err != nil {
 			writeError(w, CodeFileAccess, "save file: "+err.Error())
 			return
 		}

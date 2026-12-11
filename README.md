@@ -250,7 +250,7 @@ curl -X PUT http://127.0.0.1:8090/v1/scopes/u1/env/OPENAI_API_KEY -H "X-API-Key:
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `PUT` | `/v1/files/{scope}/{path}` | 上传。请求体就是文件的原始字节，流式写入，自动创建上级目录，已存在则覆盖。上限 `SANDBOX_MAX_UPLOAD_MB` |
+| `PUT` | `/v1/files/{scope}/{path}` | 上传。请求体就是文件的原始字节，流式写入，自动创建上级目录，已存在则覆盖。上限 `SANDBOX_MAX_UPLOAD_MB`。不带 session 且路径在 `bin/` 下时文件可执行（0755），见「用户命令」 |
 | `GET` | `/v1/files/{scope}/{path}` | 下载。文件直接返回内容（支持 Range，可以断点续传、拖动视频进度）；目录返回 JSON 文件列表；出错时返回 JSON（见「统一响应和错误码」） |
 | `GET` | `/v1/files/{scope}/{path}?view=list` | 只列目录，路径是文件时返回 `30018`，不会下载文件 |
 | `GET` | `/v1/files/{scope}/` | 列出根目录 |
@@ -563,6 +563,16 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 数据库账号密码需要交给沙箱里的程序，AI 能看到，请使用只读账号并只授权需要的库表
 
 `pip install` 会自动装到用户长期空间的 `/opt/user/.local`（根文件系统只读），这个 scope 下所有对话都能用。镜像里已预装常用的包，见 [runtime/requirements.txt](runtime/requirements.txt)。
+
+### 用户命令
+
+`/opt/user/bin`（宿主机上是 `<root>/<scope>/workspace/bin`）放这个 scope 自己的命令，所有对话共用，已加入 PATH：
+
+- 创建容器时自动建好这个目录
+- 业务方可以通过文件接口把工具传进去：`PUT /v1/files/{scope}/bin/<命令名>`（不带 session）。`bin/` 下的文件上传或用 `PATCH` 编辑后自动加上可执行位
+- 模型可以把自己沉淀的技能做成命令放进来（一个转发到 `/opt/user/skills/<名>/` 的小脚本），见 [docs/agent-prompt.md](docs/agent-prompt.md)
+- 二进制要是 linux 版、架构和宿主机一致，最好静态链接：运行时镜像是 Debian bookworm，不提供额外的动态库目录
+- `/opt/user/bin`、`/opt/user/.local/bin`、`/opt/workspace/node_modules/.bin` 都排在 PATH **末尾**：只能新增命令，和系统命令（`python3`、`ls` 等）同名时运行的仍是系统命令。这些目录对沙箱可写，排在前面的话，一个对话写进去的同名文件会劫持这个用户以后的所有对话
 
 ## 安全说明
 

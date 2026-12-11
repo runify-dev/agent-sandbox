@@ -91,6 +91,10 @@ ha=$(ex '{"scope":"a","session":"chatA","language":"bash","code":"cat /etc/hostn
 hb=$(ex '{"scope":"a","session":"chatB","language":"bash","code":"cat /etc/hostname"}' | stdout)
 check "separate container per session" 'DIFFERENT' "$( [ -n "$ha" ] && [ -n "$hb" ] && [ "$ha" != "$hb" ] && echo DIFFERENT)"
 check "pip user base in user space" '/opt/user/.local' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"echo $PYTHONUSERBASE"}')"
+# 用户命令：上传到 bin/ 的脚本可执行，任何对话里都能直接调用；PATH 末尾，不能覆盖系统命令
+curl -s -X PUT "$B/v1/files/a/bin/sbx-hello" -H "$H" --data-binary $'#!/bin/sh\necho user-bin-ok\n' >/dev/null
+check "user bin command runs" 'user-bin-ok' "$(ex '{"scope":"a","session":"chatB","language":"bash","code":"sbx-hello"}')"
+check "user bin cannot shadow system commands" '/usr/' "$(ex '{"scope":"a","session":"chatA","language":"bash","code":"printf \"#!/bin/sh\\necho hijacked\\n\" > /opt/user/bin/ls; chmod +x /opt/user/bin/ls; command -v ls; rm /opt/user/bin/ls"}')"
 check "file API reads session dir" 'slides-from-A' "$(curl -s "$B/v1/files/a/deck.pptx?session=chatA" -H "$H")"
 check "file API without session misses it" "30003" "$(code "$B/v1/files/a/deck.pptx" -H "$H")"
 check "upload into session" '"size":3' "$(curl -s -X PUT "$B/v1/files/a/in.txt?session=chatB" -H "$H" --data-binary 'abc')"

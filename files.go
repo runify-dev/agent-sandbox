@@ -100,7 +100,8 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 		return
 	}
 	tmp := filepath.Join(dir, ".upload-"+rand.Text())
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	perm := fileModeFor(t, 0o644)
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		writeError(w, CodeFileAccess, "create file: "+err.Error())
 		return
@@ -117,6 +118,10 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 		}
 		writeError(w, CodeInternal, "write file: "+err.Error())
 		return
+	}
+	// 创建时的权限受 umask 影响，这里再设置一次
+	if err := root.Chmod(tmp, perm); err != nil {
+		slog.Warn("chmod uploaded file failed", "scope", t.Scope, "session", t.Session, "path", rel, "error", err)
 	}
 	if err := root.Chown(tmp, m.cfg.UID, m.cfg.GID); err != nil {
 		slog.Warn("chown uploaded file failed", "scope", t.Scope, "session", t.Session, "path", rel, "error", err)
@@ -221,6 +226,18 @@ func handleDeleteFile(m *Manager, w http.ResponseWriter, r *http.Request) {
 	}
 	m.journalFileOp(t, "file_delete", filepath.ToSlash(rel), nil)
 	writeOK(w, map[string]string{"status": "deleted"})
+}
+
+// userBinDir 是长期空间里放命令的目录，容器里是 /opt/user/bin，在 PATH 末尾
+const userBinDir = "bin"
+
+// fileModeFor 返回写入文件时使用的权限：长期空间 bin/ 下的文件加上可执行位，
+// 上传或编辑后直接就能当命令用；其他文件保持 perm 不变
+func fileModeFor(t fileTarget, perm fs.FileMode) fs.FileMode {
+	if t.Session == "" && strings.HasPrefix(filepath.ToSlash(t.Rel), userBinDir+"/") {
+		return perm | 0o111
+	}
+	return perm
 }
 
 // mkdirAllOwned 逐级创建目录，新建的目录 chown 给沙箱用户，保证容器内可写

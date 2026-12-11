@@ -476,12 +476,26 @@ func (m *Manager) workspaceDir(scope, session string) (string, error) {
 	return dir, nil
 }
 
+// ensureUserBin 在长期空间里建好 bin 目录（容器里的 /opt/user/bin，在 PATH 末尾），
+// 让模型和用户一眼能看到放命令的位置。失败只记日志，不影响创建容器
+func (m *Manager) ensureUserBin(userDir string) {
+	root, err := os.OpenRoot(userDir)
+	if err == nil {
+		err = m.mkdirAllOwned(root, userBinDir)
+		root.Close()
+	}
+	if err != nil {
+		slog.Warn("create user bin failed", "path", userDir, "error", err)
+	}
+}
+
 func (m *Manager) createContainer(ctx context.Context, key sandboxKey) (string, error) {
 	// 对话目录挂到 /opt/workspace，scope 的长期空间挂到 /opt/user；没有 session 时两者是同一个目录
 	userDir, err := m.workspaceDir(key.Scope, "")
 	if err != nil {
 		return "", err
 	}
+	m.ensureUserBin(userDir)
 	workDir := userDir
 	if key.Session != "" {
 		if workDir, err = m.workspaceDir(key.Scope, key.Session); err != nil {

@@ -94,12 +94,15 @@ RUN groupadd -g 1000 sandbox \
 
 # 根文件系统是只读的：HOME 和各种缓存放 /tmp(tmpfs)。
 # /opt/workspace 是当前对话的目录，/opt/user 是用户长期空间：
-# pip install --user 装到用户空间，所有对话共用；npm install 装到当前对话目录
+# /opt/user/bin 放用户的命令（技能脚本、上传的工具），所有对话共用；
+# pip install --user 装到用户空间，所有对话共用；npm install 装到当前对话目录。
+# 这些可写目录都放在 PATH 末尾：只能新增命令，不能覆盖系统命令（python3、ls 等），
+# 避免某个对话写进去的同名文件劫持这个用户以后的所有对话
 ENV HOME=/tmp \
     MPLCONFIGDIR=/tmp/.matplotlib \
     NPM_CONFIG_CACHE=/tmp/.npm \
     PYTHONUSERBASE=/opt/user/.local \
-    PATH=/opt/user/.local/bin:/opt/workspace/node_modules/.bin:$PATH
+    PATH=$PATH:/opt/user/bin:/opt/user/.local/bin:/opt/workspace/node_modules/.bin
 
 WORKDIR /opt/workspace
 USER 1000:1000

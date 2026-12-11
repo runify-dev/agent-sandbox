@@ -365,3 +365,47 @@ func TestEdit(t *testing.T) {
 		t.Errorf("invalid session: got %d", code)
 	}
 }
+
+func TestUserBinExecutable(t *testing.T) {
+	e := newTestEnv(t)
+	mode := func(p string) os.FileMode {
+		t.Helper()
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode().Perm()
+	}
+
+	// 长期空间 bin/ 下上传的文件可执行
+	if code, out := e.do(t, "PUT", "/v1/files/u1/bin/hello", "#!/bin/sh\necho hi\n"); code != CodeOK {
+		t.Fatalf("upload: %d %v", code, out)
+	}
+	bin := filepath.Join(e.root, "u1", "workspace", "bin", "hello")
+	if got := mode(bin); got != 0o755 {
+		t.Fatalf("bin/hello mode %o, want 755", got)
+	}
+
+	// 以前传上来、没有可执行位的文件，编辑后也会变成可执行
+	if err := os.Chmod(bin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := e.do(t, "PATCH", "/v1/files/u1/bin/hello", `{"edits":[{"old":"hi","new":"hello"}]}`); code != CodeOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	if got := mode(bin); got != 0o755 {
+		t.Fatalf("edited bin/hello mode %o, want 755", got)
+	}
+
+	// 其他位置（包括对话目录里的 bin/、长期空间里的 binx/）保持 644
+	for _, p := range []string{"/v1/files/u1/notes/a.md", "/v1/files/u1/binx/a", "/v1/files/u1/bin/x?session=c1"} {
+		if code, out := e.do(t, "PUT", p, "x"); code != CodeOK {
+			t.Fatalf("upload %s: %d %v", p, code, out)
+		}
+	}
+	for _, p := range []string{"workspace/notes/a.md", "workspace/binx/a", "sessions/c1/bin/x"} {
+		if got := mode(filepath.Join(e.root, "u1", p)); got != 0o644 {
+			t.Errorf("%s mode %o, want 644", p, got)
+		}
+	}
+}
