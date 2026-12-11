@@ -314,12 +314,14 @@ func (m *Manager) Remove(scope, session string, purge bool) error {
 	if !purge {
 		return nil
 	}
-	dir := filepath.Join(m.cfg.DataRoot, scope)
-	if session != "" {
-		dir = filepath.Join(dir, "sessions", session)
-	}
 	// RemoveAll 不跟随符号链接，只删除链接本身
-	return os.RemoveAll(dir)
+	if session == "" {
+		return os.RemoveAll(filepath.Join(m.cfg.DataRoot, scope))
+	}
+	return errors.Join(
+		os.RemoveAll(filepath.Join(m.cfg.DataRoot, scope, "sessions", session)),
+		os.RemoveAll(filepath.Join(m.cfg.DataRoot, scope, "journal", session)),
+	)
 }
 
 // RunReaper 定期回收空闲容器
@@ -455,11 +457,37 @@ func (m *Manager) workspaceDir(scope, session string) (string, error) {
 	if session != "" {
 		parts = []string{m.cfg.DataRoot, scope, "sessions", session}
 	}
+	dir, err := ensureDataDir(parts)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chown(dir, m.cfg.UID, m.cfg.GID); err != nil {
+		slog.Warn("chown workspace failed", "path", dir, "error", err)
+	}
+	return dir, nil
+}
+
+// journalDir 创建并返回宿主机上的命令日志目录。它不在沙箱可写的任何挂载里，
+// 只读挂到容器的 /opt/journal，属于服务进程，沙箱只能读：
+//
+//	<DataRoot>/<scope>/journal/_scope      不带 session 的调用
+//	<DataRoot>/<scope>/journal/<session>   某次对话
+//
+// scope 和 session 只能以字母或数字开头，不会和 _scope 重名
+func (m *Manager) journalDir(scope, session string) (string, error) {
+	name := journalScopeDir
+	if session != "" {
+		name = session
+	}
+	return ensureDataDir([]string{m.cfg.DataRoot, scope, "journal", name})
+}
+
+// ensureDataDir 创建 parts 拼成的目录。数据根目录以下的每一级都必须是真实目录，不能是符号链接
+func ensureDataDir(parts []string) (string, error) {
 	dir := filepath.Join(parts...)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	// 数据根目录以下的每一级都必须是真实目录，不能是符号链接
 	for i := 2; i <= len(parts); i++ {
 		p := filepath.Join(parts[:i]...)
 		fi, err := os.Lstat(p)
@@ -469,9 +497,6 @@ func (m *Manager) workspaceDir(scope, session string) (string, error) {
 		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 			return "", fmt.Errorf("%s is not a regular directory", p)
 		}
-	}
-	if err := os.Chown(dir, m.cfg.UID, m.cfg.GID); err != nil {
-		slog.Warn("chown workspace failed", "path", dir, "error", err)
 	}
 	return dir, nil
 }
@@ -502,10 +527,15 @@ func (m *Manager) createContainer(ctx context.Context, key sandboxKey) (string, 
 			return "", err
 		}
 	}
+	journalDir, err := m.journalDir(key.Scope, key.Session)
+	if err != nil {
+		return "", err
+	}
 	initProc := true
 	pids := m.cfg.PidsLimit
 	memory := m.cfg.MemoryMB << 20
 	networkMode, env := m.containerNetwork()
+	env = append(env, "CTX_JOURNAL="+journalMountTarget+"/"+journalFile)
 	resp, err := m.cli.ContainerCreate(ctx,
 		&container.Config{
 			Image:      m.cfg.Image,
@@ -526,6 +556,8 @@ func (m *Manager) createContainer(ctx context.Context, key sandboxKey) (string, 
 			Mounts: []mount.Mount{
 				{Type: mount.TypeBind, Source: workDir, Target: m.cfg.MountTarget},
 				{Type: mount.TypeBind, Source: userDir, Target: m.cfg.UserMountTarget},
+				// 命令日志只读挂载：沙箱能用 ctx journal 查看，但不能修改、删除或替换
+				{Type: mount.TypeBind, Source: journalDir, Target: journalMountTarget, ReadOnly: true},
 			},
 			CapDrop:     []string{"ALL"},
 			SecurityOpt: []string{"no-new-privileges"},

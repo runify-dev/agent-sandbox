@@ -80,11 +80,11 @@
 | `CTX_USER_ROOT` | `/opt/user`（不存在时没有用户级） | 用户目录 |
 | `CTX_USER_HOME` | `$CTX_USER_ROOT/.context` | 用户级数据目录 |
 | `CTX_USER` | 空 | 当前用户；可以由业务后端在 exec 的 `env` 里传 |
-| `CTX_JOURNAL` | `$CTX_ROOT/.journal.jsonl` | 命令日志文件 |
+| `CTX_JOURNAL` | `$CTX_ROOT/.journal.jsonl`；沙箱里由服务设置为 `/opt/journal/journal.jsonl` | 命令日志文件 |
 
 ## 命令日志（journal）
 
-沙箱服务在每次 `run_command` 和文件操作前后自动追加 `$CTX_ROOT/.journal.jsonl`（服务端 `journal.go`，格式见 README 的"命令日志"）。模型和 ctx 都不写这个文件，ctx 只负责读：
+沙箱服务在每次 `run_command` 和文件操作前后自动追加命令日志（服务端 `journal.go`，格式见 README 的"命令日志"）。日志在沙箱挂载之外，只读挂到 `/opt/journal`，服务通过 `CTX_JOURNAL` 告诉 ctx 它的位置。模型和 ctx 都不能写这个文件，ctx 只负责读：
 
 - `ctx journal`：最近 20 条（`-n 0` 全部），每条一行：编号、时间（UTC）、语言、状态、命令第一行；文件操作显示路径
 - 状态：`exit=N 耗时`、`超时`、`出错`、`未完成`（没有结束记录，结果未知）、`执行中`（最后一条没结束的命令，通常就是这次调用 `ctx journal` 的命令）

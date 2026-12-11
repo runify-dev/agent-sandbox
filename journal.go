@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"sync"
@@ -17,20 +16,22 @@ import (
 	"unicode/utf8"
 )
 
-// 命令日志：服务端把每次 exec 和文件操作追加到工作目录下的 .journal.jsonl，模型用 ctx journal 查看。
+// 命令日志：服务端把每次 exec 和文件操作追加到 journal.jsonl，模型用 ctx journal 查看，也用于审计。
 // agent 异常退出、没来得及把进展写进 ctx 时，接手的对话据此知道上次实际做到了哪一步。
 //
-//   - 位置：对话目录（容器里的 /opt/workspace）；不带 session 的调用写在 scope 的长期空间
+//   - 位置：<DataRoot>/<scope>/journal/<session>/（不带 session 的调用是 journal/_scope/），见 journalDir。
+//     这个目录不在沙箱可写的挂载里，只读挂到容器的 /opt/journal，沙箱能读，不能修改、删除或替换
 //   - exec 开始前先写 exec_start，结束后写 exec_end：执行中服务重启或容器被重置，日志里也有这条命令，只是没有 end
-//   - 文件由服务进程创建，对沙箱用户只读；沙箱用户删掉或换成自己的文件、符号链接、硬链接时，下次写入重新创建
 //   - 命令、输出、错误信息都先脱敏；命令最多保留 journalCodeBytes，输出只保留尾部 journalTailBytes
 //   - 超过 SANDBOX_JOURNAL_MAX_KB 时只保留后一半；为 0 时不记录
 //   - 写日志失败只记 warn，不影响请求本身
 
 const (
-	journalFile      = ".journal.jsonl"
-	journalCodeBytes = 8 << 10
-	journalTailBytes = 2 << 10
+	journalFile        = "journal.jsonl"
+	journalScopeDir    = "_scope"       // 不带 session 的调用的日志目录名
+	journalMountTarget = "/opt/journal" // 容器里日志目录的只读挂载点，ctx 通过 CTX_JOURNAL 读取
+	journalCodeBytes   = 8 << 10
+	journalTailBytes   = 2 << 10
 )
 
 type journalEntry struct {
@@ -139,7 +140,7 @@ func (m *Manager) writeJournal(scope, session string, entries []journalEntry) er
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	dir, err := m.workspaceDir(scope, session)
+	dir, err := m.journalDir(scope, session)
 	if err != nil {
 		return err
 	}
@@ -168,35 +169,15 @@ func (m *Manager) writeJournal(scope, session string, entries []journalEntry) er
 	return nil
 }
 
-// openJournal 打开日志准备追加。现有文件不是服务进程自己的普通文件（被沙箱用户换掉了）时删掉重建
+// openJournal 打开日志准备追加。日志目录沙箱碰不到，这里不跟随符号链接只是多一层保险
 func openJournal(root *os.Root) (*os.File, error) {
-	if fi, err := root.Lstat(journalFile); err == nil && !journalOwned(fi) {
-		if err := root.Remove(journalFile); err != nil {
-			return nil, fmt.Errorf("remove foreign journal: %w", err)
-		}
-	}
 	// O_NOFOLLOW：不跟随符号链接；O_NONBLOCK：防止 FIFO 让 open 一直阻塞
 	f, err := root.OpenFile(journalFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	// 检查和打开之间文件可能又被换掉，打开后再确认一次
-	fi, err := f.Stat()
-	if err != nil || !journalOwned(fi) {
-		f.Close()
-		return nil, errors.New("journal is not a regular file owned by the server")
-	}
 	_ = f.Chmod(0o644) // 不受 umask 影响，沙箱用户可读
 	return f, nil
-}
-
-// journalOwned 是服务进程创建的、只有一个链接的普通文件
-func journalOwned(fi fs.FileInfo) bool {
-	if !fi.Mode().IsRegular() {
-		return false
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && int(st.Uid) == os.Geteuid() && st.Nlink == 1
 }
 
 // rotateJournal 只保留后一半（从整行开始），先写临时文件再改名

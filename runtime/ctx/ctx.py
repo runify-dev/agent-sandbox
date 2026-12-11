@@ -34,7 +34,8 @@ ctx —— 上下文工具集（只用 Python 标准库，单文件）
     CTX_USER_ROOT   用户目录，默认 /opt/user（不存在时没有用户级）
     CTX_USER_HOME   用户级数据目录，默认 $CTX_USER_ROOT/.context
     CTX_USER        当前用户，默认空
-    CTX_JOURNAL     命令日志文件，默认 $CTX_ROOT/.journal.jsonl（沙箱服务自动写入，ctx 只读，见 journal）
+    CTX_JOURNAL     命令日志文件，默认 $CTX_ROOT/.journal.jsonl；沙箱里由服务设置为只读挂载的
+                    /opt/journal/journal.jsonl（沙箱服务自动写入，ctx 只读，见 journal）
 """
 
 import argparse
@@ -1156,7 +1157,7 @@ def reset(scope="session", confirm=False):
 # ---------------------------------------------------------------------------
 
 # ---------- 命令日志（只读） ----------
-# 沙箱服务在每次 run_command / 文件操作前后自动追加 $CTX_ROOT/.journal.jsonl（服务端 journal.go），
+# 沙箱服务在每次 run_command / 文件操作前后自动追加 $CTX_JOURNAL（服务端 journal.go，只读挂载在 /opt/journal），
 # 模型和 ctx 都不写这个文件。agent 异常退出、没来得及记 ctx 时，用它恢复"上次实际做到了哪一步"。
 
 _FILE_EVENTS = {"file_write": "写文件", "file_edit": "编辑", "file_delete": "删除", "file_read": "读取"}

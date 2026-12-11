@@ -42,7 +42,7 @@ func TestJournalExecStartEnd(t *testing.T) {
 	req := &ExecRequest{Scope: "u1", Session: "c1", Language: "bash", Code: "echo sk-very-secret-value\n" + strings.Repeat("x", journalCodeBytes), Timeout: 30}
 
 	id := m.journalExecStart(req, mk)
-	path := filepath.Join(m.cfg.DataRoot, "u1", "sessions", "c1", journalFile)
+	path := filepath.Join(m.cfg.DataRoot, "u1", "journal", "c1", journalFile)
 	// 执行前就已经记下命令
 	got := readJournal(t, path)
 	if len(got) != 1 || got[0].Event != "exec_start" || got[0].ID != id {
@@ -89,11 +89,11 @@ func TestJournalExecStartEnd(t *testing.T) {
 	}
 }
 
-func TestJournalNoSessionGoesToScopeWorkspace(t *testing.T) {
+func TestJournalNoSessionGoesToScopeDir(t *testing.T) {
 	m := newJournalManager(t, 1<<20)
 	m.journalExecStart(&ExecRequest{Scope: "u1", Language: "bash", Code: "ls"}, nil)
-	if got := readJournal(t, filepath.Join(m.cfg.DataRoot, "u1", "workspace", journalFile)); len(got) != 1 {
-		t.Fatalf("want 1 entry in scope workspace, got %d", len(got))
+	if got := readJournal(t, filepath.Join(m.cfg.DataRoot, "u1", "journal", journalScopeDir, journalFile)); len(got) != 1 {
+		t.Fatalf("want 1 entry in scope journal dir, got %d", len(got))
 	}
 }
 
@@ -103,45 +103,52 @@ func TestJournalDisabled(t *testing.T) {
 		t.Fatalf("disabled journal returned id %q", id)
 	}
 	m.journalFileOp(fileTarget{Scope: "u1", Session: "c1"}, "file_write", "a.txt", nil)
-	if _, err := os.Stat(filepath.Join(m.cfg.DataRoot, "u1", "sessions", "c1", journalFile)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(m.cfg.DataRoot, "u1", "journal", "c1", journalFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal should not exist: %v", err)
 	}
 }
 
-// 沙箱用户把日志换成符号链接或自己的文件时，服务端不能写到链接目标里，而是重建自己的文件
-func TestJournalReplacesForeignFiles(t *testing.T) {
+// 日志写在沙箱挂载之外：对话目录和长期空间里都不会出现日志，旧版本留在对话目录里的 .journal.jsonl 不会再被写入
+func TestJournalOutsideSandboxMounts(t *testing.T) {
 	m := newJournalManager(t, 1<<20)
-	dir, err := m.workspaceDir("u1", "c1")
+	work, err := m.workspaceDir("u1", "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, journalFile)
-	outside := filepath.Join(t.TempDir(), "victim")
-	if err := os.WriteFile(outside, []byte("keep\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, path); err != nil {
+	legacy := filepath.Join(work, ".journal.jsonl")
+	if err := os.WriteFile(legacy, []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m.journalFileOp(fileTarget{Scope: "u1", Session: "c1"}, "file_delete", "a.txt", nil)
-	if b, _ := os.ReadFile(outside); string(b) != "keep\n" {
-		t.Fatalf("symlink target was written: %q", b)
-	}
-	if li, err := os.Lstat(path); err != nil || !li.Mode().IsRegular() {
-		t.Fatalf("journal should be a regular file again: %v %v", li, err)
-	}
+	m.journalExecStart(&ExecRequest{Scope: "u1", Language: "bash", Code: "ls"}, nil)
 
-	// 硬链接：两个链接的文件不是服务端自己独占的，重建
-	other := filepath.Join(dir, "other")
-	if err := os.Link(path, other); err != nil {
+	if b, _ := os.ReadFile(legacy); string(b) != "old\n" {
+		t.Fatalf("legacy journal in session dir was written: %q", b)
+	}
+	for _, dir := range []string{work, filepath.Join(m.cfg.DataRoot, "u1", "workspace")} {
+		if _, err := os.Stat(filepath.Join(dir, journalFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("journal must not be inside a sandbox mount (%s): %v", dir, err)
+		}
+	}
+	if got := readJournal(t, filepath.Join(m.cfg.DataRoot, "u1", "journal", "c1", journalFile)); len(got) != 1 || got[0].Path != "a.txt" {
+		t.Fatalf("session journal: %+v", got)
+	}
+}
+
+// 删除对话目录时，这个对话的日志一起删除；其他对话的日志保留
+func TestRemoveSessionPurgesJournal(t *testing.T) {
+	m := newJournalManager(t, 1<<20)
+	for _, s := range []string{"c1", "c2"} {
+		m.journalFileOp(fileTarget{Scope: "u1", Session: s}, "file_write", "a.txt", nil)
+	}
+	if err := m.Remove("u1", "c1", true); err != nil {
 		t.Fatal(err)
 	}
-	m.journalFileOp(fileTarget{Scope: "u1", Session: "c1"}, "file_delete", "b.txt", nil)
-	if got := readJournal(t, other); len(got) != 1 {
-		t.Fatalf("hard-linked file should not receive new entries, got %d", len(got))
+	if _, err := os.Stat(filepath.Join(m.cfg.DataRoot, "u1", "journal", "c1")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("c1 journal should be removed: %v", err)
 	}
-	if got := readJournal(t, path); len(got) != 1 || got[0].Path != "b.txt" {
-		t.Fatalf("journal should be recreated: %+v", got)
+	if got := readJournal(t, filepath.Join(m.cfg.DataRoot, "u1", "journal", "c2", journalFile)); len(got) != 1 {
+		t.Fatalf("c2 journal should be kept, got %d entries", len(got))
 	}
 }
 
@@ -151,7 +158,7 @@ func TestJournalRotation(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		m.journalFileOp(target, "file_write", strings.Repeat("p", 50), nil)
 	}
-	path := filepath.Join(m.cfg.DataRoot, "u1", "sessions", "c1", journalFile)
+	path := filepath.Join(m.cfg.DataRoot, "u1", "journal", "c1", journalFile)
 	fi, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +191,7 @@ func TestJournalFileEndpoints(t *testing.T) {
 	if code, _ := e.do(t, "DELETE", "/v1/files/u1/gen.py?session=c1", ""); code != 0 {
 		t.Fatalf("delete code %d", code)
 	}
-	got := readJournal(t, filepath.Join(e.root, "u1", "sessions", "c1", journalFile))
+	got := readJournal(t, filepath.Join(e.root, "u1", "journal", "c1", journalFile))
 	var events []string
 	for _, j := range got {
 		events = append(events, j.Event+":"+j.Path)
