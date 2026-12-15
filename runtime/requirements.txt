@@ -16,9 +16,10 @@ sympy
 scikit-learn
 tabulate
 
-# 可视化
+# 可视化（plotly 用于交互式图表，存成内嵌 plotly.js 的离线 HTML；data-visualization 技能用到）
 matplotlib
 seaborn
+plotly
 
 # 图像与视频
 pillow

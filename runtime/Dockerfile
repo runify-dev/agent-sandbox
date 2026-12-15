@@ -1,4 +1,4 @@
-# 沙箱运行时镜像：Python 3.13 + Node.js 22 + ffmpeg + LibreOffice + LaTeX
+# 沙箱运行时镜像：Python 3.13 + Node.js 22 + ffmpeg + LibreOffice + LaTeX + Chromium（无界面）
 FROM node:22-bookworm-slim AS node
 
 # manim（内置技能 manim-skill 用的数学动画库）依赖的 manimpango、pycairo、moderngl 在 Python 3.13 下
@@ -26,6 +26,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # 构建时可指定镜像源加速，例如：
 #   --build-arg APT_MIRROR=https://mirrors.aliyun.com --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 #   --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+#   --build-arg PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright
 ARG APT_MIRROR=
 ARG PIP_INDEX_URL=
 ARG NPM_REGISTRY=
@@ -117,6 +118,35 @@ RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} --find-links /tmp/m
         --only-binary manimpango,pycairo,moderngl "manim==0.22.*" \
     && rm -rf /tmp/manim-wheels \
     && manim --version
+
+# 无界面浏览器：Playwright（Python）+ Chromium headless shell，给 webshot 命令和 agent 自己的脚本用，
+# 截图检查 HTML 仪表盘、大屏、网页、交互图表，HTML 转 PDF。沙箱本身不能随便联网，浏览器实际只能打开本地文件和 localhost。
+# - 只装 headless shell 和它要用的几个库，不用 playwright 的 --with-deps（会多装 xvfb、X server 和一批用不上的字体）；
+#   fonts-liberation 与 Arial / Times 等宽，fonts-noto-color-emoji 显示 emoji，中文用前面装的文泉驿
+# - Playwright 自带一份约 150MB 的 Node.js，镜像里已经有 Node 22：用 PLAYWRIGHT_NODEJS_PATH 指过去，删掉自带的
+# - 浏览器下载慢时用 --build-arg PLAYWRIGHT_DOWNLOAD_HOST 换成镜像站
+ARG PLAYWRIGHT_DOWNLOAD_HOST=
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PLAYWRIGHT_NODEJS_PATH=/usr/local/bin/node
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 \
+        fonts-liberation fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} "playwright==1.66.*" \
+    && rm -f "$(python3 -c 'import os, playwright; print(os.path.dirname(playwright.__file__))')/driver/node" \
+    && if [ -z "$PLAYWRIGHT_DOWNLOAD_HOST" ]; then unset PLAYWRIGHT_DOWNLOAD_HOST; fi \
+    && playwright install --only-shell chromium \
+    && chmod -R a+rX /opt/ms-playwright
+
+# webshot：用上面的浏览器给本地 HTML 截图或导出 PDF，并报出页面脚本错误、拦下外网请求（runtime/webshot/webshot.py）。
+# 和 ctx 一样装成模块 + 命令，命令用 -I 隔离模式运行
+COPY webshot/webshot.py /tmp/webshot.py
+RUN install -m 644 /tmp/webshot.py "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/webshot.py" \
+    && rm /tmp/webshot.py \
+    && printf '#!/bin/sh\nexec python3 -I -m webshot "$@"\n' > /usr/local/bin/webshot \
+    && chmod 755 /usr/local/bin/webshot \
+    && webshot --help >/dev/null
 
 # 离线配音（manim-skill 的 tools/tts-generate.py 用）：sherpa-onnx 运行 Kokoro v1.1-zh 全精度模型，
 # 100 个中文音色、能读中英混排，不依赖 PyTorch，运行时不联网。sherpa-onnx 自带 onnxruntime，有 x86_64 和 arm64 的 wheel

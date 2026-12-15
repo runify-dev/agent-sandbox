@@ -17,7 +17,7 @@
 - chatA 的容器里根本没有挂载 chatB 的目录，对话之间真正隔离；`/opt/user` 所有对话共享
 - 不传 session 时，`/opt/workspace` 和 `/opt/user` 都是 scope 的长期空间
 - 第一次调用时创建容器，之后的调用通过 `exec` 复用；空闲超过 `SANDBOX_IDLE_TTL`（默认 10 分钟）自动销毁容器，**数据保留**
-- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、离线中文配音（sherpa-onnx + Kokoro 模型）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
+- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、离线中文配音（sherpa-onnx + Kokoro 模型）、无界面浏览器（Playwright + Chromium，`webshot` 命令给 HTML 截图、转 PDF）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
 
 建议在给模型的工具说明里写明：当前对话的工作目录是 `/opt/workspace`，生成的文件都放在这里；`/opt/user` 是用户的长期空间，只有用户明确要求时才使用。scope 和 session 由业务方根据当前会话填写，不要让模型传。
 
@@ -580,7 +580,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -592,6 +592,14 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
 | [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），离线中文配音（100 个音色），输出 MP4 | manim、LaTeX、ffmpeg、sherpa-onnx + Kokoro 模型 |
+| [analyze](runtime/skills/analyze/SKILL.md) | 回答数据问题：查指标、找变化原因、对比分组、写完整的分析报告 | pandas、DuckDB |
+| [explore-data](runtime/skills/explore-data/SKILL.md) | 拿到新表格先摸清结构、空值、分布、重复和异常值，判断数据质量 | pandas、DuckDB |
+| [statistical-analysis](runtime/skills/statistical-analysis/SKILL.md) | 描述统计、趋势、异常检测、相关性、假设检验（如 A/B 测试） | scipy、pandas |
+| [data-visualization](runtime/skills/data-visualization/SKILL.md) | 画出版质量的图表：选图表类型、配色、中文字体；plotly 交互图存成离线 HTML | matplotlib、seaborn、plotly |
+| [build-dashboard](runtime/skills/build-dashboard/SKILL.md) | 做仪表盘、数据大屏、看板：KPI 卡片、多图表、筛选器、明细表，单个 HTML 断网可打开，`webshot` 截图检查 | Chart.js（内嵌）、Chromium |
+| [validate-data](runtime/skills/validate-data/SKILL.md) | 分析结果交付前核查口径、计算、样本偏差和结论 | 无（纯文档） |
+| [financial-statements](runtime/skills/financial-statements/SKILL.md) | 编制利润表、资产负债表、现金流量表，同比环比、预算与实际差异、勾稽校验 | pandas、xlsx 技能 |
+| [variance-analysis](runtime/skills/variance-analysis/SKILL.md) | 差异分析：量价、结构拆解，重要性判断，瀑布图和差异说明 | pandas、matplotlib |
 | [svg-creation](runtime/skills/svg-creation/SKILL.md) | 用代码画 SVG 图标、插画、示意图和 SVG 动画；`svgkit.py` 检查安全性并渲染成 PNG 预览，逐帧 SVG 合成 GIF | rsvg-convert（librsvg2-bin）、defusedxml、pillow |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次

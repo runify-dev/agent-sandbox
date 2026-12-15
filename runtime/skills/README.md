@@ -11,6 +11,13 @@
 - 版本：commit `c82f95bc9d46711013adb11f692bcd915f559ce0`
 - 许可证：Apache License 2.0，每个技能目录里的 `LICENSE.txt` 是原文
 
+`analyze`、`explore-data`、`statistical-analysis`、`data-visualization`、`build-dashboard`、`validate-data`（data 插件）和 `financial-statements`、`variance-analysis`（finance 插件）改编自 Anthropic 的 knowledge-work-plugins：
+
+- 仓库：https://github.com/anthropics/knowledge-work-plugins（技能在 `data/skills/`、`finance/skills/`）
+- 版本：commit `f25a35d97b8f776bae5361a19172c4d23b7694d6`
+- 许可证：Apache License 2.0，每个技能目录里的 `LICENSE.txt` 是原文
+- `build-dashboard/assets/` 里的 Chart.js 4.5.1、chartjs-adapter-date-fns 3.0.0（内含 date-fns）来自 npm，MIT，许可证原文在同目录；与上游模板里 jsdelivr 链接的 SRI 哈希逐字节一致
+
 `svg-creation` 改编自社区仓库 dvy1987/agent-loom：
 
 - 仓库：https://github.com/dvy1987/agent-loom（技能在 `.agents/skills/svg-creation/`）
@@ -39,8 +46,9 @@
 - `manim-skill/SKILL.md`：配音改用镜像里预装的离线 Kokoro 中文模型，默认中文女声，旁白按中文口语写（公式写成读法）；会话目录改到 `output/`；中文改用 `Text` + 文泉驿（LaTeX 没装中文支持）；Phase 5 同时合入配音和字幕（字幕轨或烧进画面）；网页预览器改成抽帧检查；补充说明里写了分辨率、配音、字幕节奏和交付方式
 - `manim-skill/tools/`：`lint-subtitles.py` 未改；`tts-generate.py` 的命令行和输出格式不变，合成后端从 kokoro 包（依赖 PyTorch、运行时联网下载模型）换成 sherpa-onnx + 预装模型，加了 `--speed`、`--pause`、`--list-voices`；没带 `video_viewer.py`；新增 `merge-subtitles.py`：按场景时长合并各场景的 .srt
 - 配音模型：Kokoro v1.1-zh（[hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache 2.0）的 sherpa-onnx 打包版 [csukuangfj/kokoro-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1)，固定在 commit `423bfb9`，构建时下载到 `/opt/models/kokoro-multi-lang-v1_1`，文件清单和 SHA256 在 `runtime/models/kokoro-multi-lang-v1_1.sha256`（升级模型时重新生成）
+- data、finance 插件的 8 个 `SKILL.md`：连接器（MCP 数据仓库、ERP）的提示改成本沙箱的数据来源说明（上传的文件、预装的数据库客户端）；补充说明里写了已预装的库、中文和交付方式。`data-visualization` 的样式代码补了中文字体（`plt.style.use` 会覆盖字体），plotly 示例的 `fig.show()` 改成存离线 HTML。`build-dashboard` 的模板字体加了中文字体，第 7 步改成内嵌图表库、`webshot` 截图检查、上传，补充说明里加了数据大屏的做法；新增 `scripts/inline_assets.py`：把模板里 CDN 上的 Chart.js 换成内嵌的本地副本。`financial-statements` 补充了按《企业会计准则》列示和勾稽校验
 - `pdf/FORMS.md`、`pdf/REFERENCE.md`：脚本路径改成绝对路径；pdf-lib 的 ESM `import` 改成 `require`
-- 新增 `test.sh`（每个技能一个）：构建镜像时用沙箱用户跑一遍主流程，失败则构建失败
+- 新增 `test.sh`：构建镜像时用沙箱用户跑一遍主流程，失败则构建失败。纯文档的技能（`explore-data`、`statistical-analysis`、`validate-data`、`financial-statements`、`variance-analysis`）没有单独的测试，它们用到的库由 `analyze/test.sh` 检查
 
 ### 升级
 
@@ -48,5 +56,7 @@
 2. 重新应用上面的文档改动，更新本文件和各 SKILL.md 开头注释里的 commit
 3. 检查上游 SKILL.md 新提到的依赖（npm 包、pip 包、命令行工具）是否已经装进镜像
 4. 构建镜像，`test.sh` 全部通过
+
+knowledge-work-plugins 的技能同样替换目录（保留 `test.sh`、`build-dashboard/scripts/inline_assets.py` 和 `assets/`），重新应用上面的改动；上游模板换了 Chart.js 版本时，同步更新 `assets/` 并核对 SRI 哈希。
 
 svg-creation、manim-skill 的上游不是 Anthropic 的仓库，升级时同样替换目录（保留我们加的脚本和 `test.sh`），重新应用上面的改动。manim 升级大版本前先在本地试跑 manim-skill 的 test.sh
