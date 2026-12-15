@@ -17,7 +17,7 @@
 - chatA 的容器里根本没有挂载 chatB 的目录，对话之间真正隔离；`/opt/user` 所有对话共享
 - 不传 session 时，`/opt/workspace` 和 `/opt/user` 都是 scope 的长期空间
 - 第一次调用时创建容器，之后的调用通过 `exec` 复用；空闲超过 `SANDBOX_IDLE_TTL`（默认 10 分钟）自动销毁容器，**数据保留**
-- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)
+- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
 
 建议在给模型的工具说明里写明：当前对话的工作目录是 `/opt/workspace`，生成的文件都放在这里；`/opt/user` 是用户的长期空间，只有用户明确要求时才使用。scope 和 session 由业务方根据当前会话填写，不要让模型传。
 
@@ -575,6 +575,20 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 模型可以把自己沉淀的技能做成命令放进来（一个转发到 `/opt/user/skills/<名>/` 的小脚本），见 [docs/agent-prompt.md](docs/agent-prompt.md)
 - 二进制要是 linux 版、架构和宿主机一致，最好静态链接：运行时镜像是 Debian bookworm，不提供额外的动态库目录
 - `/opt/user/bin`、`/opt/user/.local/bin`、`/opt/workspace/node_modules/.bin` 都排在 PATH **末尾**：只能新增命令，和系统命令（`python3`、`ls` 等）同名时运行的仍是系统命令。这些目录对沙箱可写，排在前面的话，一个对话写进去的同名文件会劫持这个用户以后的所有对话
+
+### 内置技能
+
+运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
+
+| 技能 | 命令 | 做什么 |
+|---|---|---|
+| [data-profile](runtime/skills/data-profile/SKILL.md) | `data-profile <文件>` | 探查 Excel / CSV：工作表、表头行、每列类型和空值、合并单元格、文本型数字、合计行 |
+
+- `/opt/skills` 在只读的根文件系统里，模型改不了也删不掉。要定制时复制到 `/opt/user/skills/` 再改
+- 有 `run.sh` 的技能会装成同名命令（`/usr/local/bin/<技能名>`，链接到 `run.sh`），排在 PATH 前面，`/opt/user/bin` 里的同名文件覆盖不了；和已有命令重名时镜像构建失败
+- 有 `test.sh` 的技能，构建镜像时用沙箱用户跑一遍，失败则构建失败。本地调试单个技能可以不重新构建镜像：
+  `docker run --rm -v "$PWD/runtime/skills/data-profile:/opt/skills/data-profile:ro" agent-sandbox-runtime:latest sh /opt/skills/data-profile/test.sh`
+- 新增技能：在 `runtime/skills/` 下建目录，放 `SKILL.md`（frontmatter 里写 `name` 和 `description`）、脚本、可选的 `run.sh` 和 `test.sh`。只能用镜像里预装的依赖，不用改 Dockerfile
 
 ## 安全说明
 

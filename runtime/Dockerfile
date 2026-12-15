@@ -87,6 +87,21 @@ RUN install -m 644 /tmp/ctx.py "$(python3 -c 'import sysconfig; print(sysconfig.
     && printf '#!/bin/sh\nexec python3 -I -m ctx "$@"\n' > /usr/local/bin/ctx \
     && chmod 755 /usr/local/bin/ctx \
     && ctx --help >/dev/null
+
+# 内置技能（runtime/skills/<技能名>/，格式和用户技能相同）：放在 /opt/skills，只读。
+# 有 run.sh 的技能装成同名命令放进 /usr/local/bin：在 PATH 的前面，/opt/user/bin 里的同名文件覆盖不了；
+# 和已有命令同名时构建失败。新增技能只要在 runtime/skills 下建目录，不用改这里
+COPY skills/ /opt/skills/
+RUN set -e; chmod -R a+rX,go-w /opt/skills; \
+    for d in /opt/skills/*/; do \
+        n=$(basename "$d"); \
+        [ -f "$d/SKILL.md" ] || { echo "技能 $n 缺少 SKILL.md" >&2; exit 1; }; \
+        if [ -f "$d/run.sh" ]; then \
+            if command -v "$n" >/dev/null; then echo "技能 $n 和已有命令 $(command -v "$n") 同名" >&2; exit 1; fi; \
+            chmod 755 "$d/run.sh"; \
+            ln -s "${d}run.sh" "/usr/local/bin/$n"; \
+        fi; \
+    done
 RUN groupadd -g 1000 sandbox \
     && useradd -u 1000 -g 1000 -M -d /tmp -s /bin/bash sandbox \
     && mkdir -p /opt/workspace /opt/user \
@@ -106,4 +121,11 @@ ENV HOME=/tmp \
 
 WORKDIR /opt/workspace
 USER 1000:1000
+
+# 用沙箱用户和运行时的环境变量跑每个内置技能的 test.sh，失败则构建失败
+RUN set -e; for d in /opt/skills/*/; do \
+        n=$(basename "$d"); \
+        if [ -f "$d/run.sh" ]; then "$n" --help >/dev/null; fi; \
+        if [ -f "$d/test.sh" ]; then sh "$d/test.sh"; fi; \
+    done
 CMD ["sleep", "infinity"]
