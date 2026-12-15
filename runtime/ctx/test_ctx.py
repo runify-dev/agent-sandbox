@@ -414,6 +414,14 @@ class TestSkills(Base):
         self.assertEqual(self.names(ctx.skills("数")), [])                    # 只命中单字不算
         self.assertEqual(len(ctx.skills("PDF xlsx Excel", k=1)["skills"]), 1)
 
+    def test_long_description(self):
+        # 描述超过 SKILL_DESC_MAX 时显示截断，但截掉的部分也参与搜索（官方技能的英文描述很长）
+        self.mk(self.builtin, "deck", "做幻灯片。" + "x" * ctx.SKILL_DESC_MAX + " 路演用的 zzkeyword")
+        res = ctx.skills("zzkeyword")
+        self.assertEqual(self.names(res), ["deck"])
+        self.assertTrue(res["skills"][0]["description"].endswith("…"))
+        self.assertNotIn("description_full", res["skills"][0])
+
     def test_check(self):
         self.assertEqual(ctx.check_skills(), [])
         self.mk(self.builtin, "bad-name", "", raw="---\nname: other\n---\n")

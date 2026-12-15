@@ -580,16 +580,22 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-| 技能 | 命令 | 做什么 |
+目前的四个技能改编自 Anthropic 官方的 document-skills（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+
+| 技能 | 做什么 | 主要依赖 |
 |---|---|---|
-| [data-profile](runtime/skills/data-profile/SKILL.md) | `data-profile <文件>` | 探查 Excel / CSV：工作表、表头行、每列类型和空值、合并单元格、文本型数字、合计行 |
+| [docx](runtime/skills/docx/SKILL.md) | 生成和修改 Word：报告、方案、公文，修订、批注、接受修订、校验 | npm `docx`、LibreOffice |
+| [xlsx](runtime/skills/xlsx/SKILL.md) | 生成和修改 Excel：公式、格式、财务模型，用 LibreOffice 重算公式并报告错误 | openpyxl、pandas、markitdown、LibreOffice |
+| [pptx](runtime/skills/pptx/SKILL.md) | 生成和修改 PPT：主题、版式、图标、图表，套模板、增删幻灯片、缩略图 | npm `pptxgenjs`、`react-icons`、`sharp`、python-pptx |
+| [pdf](runtime/skills/pdf/SKILL.md) | 读取、合并、拆分、加密 PDF，reportlab 生成中文 PDF，填写表单，OCR | pypdf、pdfplumber、reportlab、qpdf、pdf-lib |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次
 - `/opt/skills` 在只读的根文件系统里，模型改不了也删不掉。要定制时复制到 `/opt/user/skills/` 再改
 - 有 `run.sh` 的技能会装成同名命令（`/usr/local/bin/<技能名>`，链接到 `run.sh`），排在 PATH 前面，`/opt/user/bin` 里的同名文件覆盖不了；和已有命令重名时镜像构建失败
-- 有 `test.sh` 的技能，构建镜像时用沙箱用户跑一遍，失败则构建失败。本地调试单个技能可以不重新构建镜像：
-  `docker run --rm -v "$PWD/runtime/skills/data-profile:/opt/skills/data-profile:ro" agent-sandbox-runtime:latest sh /opt/skills/data-profile/test.sh`
-- 新增技能：在 `runtime/skills/` 下建目录，放 `SKILL.md`（frontmatter 里写 `name` 和 `description`，`name` 和目录名一致；搜索主要靠 description，用户可能的说法都写进去）、脚本、可选的 `run.sh` 和 `test.sh`。只能用镜像里预装的依赖，不用改 Dockerfile。构建时 `ctx skills --check` 检查 SKILL.md 的格式，不合格则构建失败
+- 有 `test.sh` 的技能，构建镜像时用沙箱用户跑一遍，失败则构建失败。本地调试单个技能可以不重新构建镜像（镜像里要已经有它的依赖）：
+  `docker run --rm -v "$PWD/runtime/skills/xlsx:/opt/skills/xlsx:ro" agent-sandbox-runtime:latest sh /opt/skills/xlsx/test.sh`
+- 新增技能：在 `runtime/skills/` 下建目录，放 `SKILL.md`（frontmatter 里写 `name` 和 `description`，`name` 和目录名一致；搜索主要靠 description，用户可能的说法都写进去，用中文写）、脚本、可选的 `run.sh` 和 `test.sh`。SKILL.md 里的脚本路径写 `/opt/skills/<技能名>/…` 的绝对路径。依赖要预装在镜像里（`requirements.txt`、Dockerfile 里的 npm 包），模型不能安装。构建时 `ctx skills --check` 检查 SKILL.md 的格式，不合格则构建失败
+- 构建时可以用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com` 指定 npm 镜像源，和 `APT_MIRROR`、`PIP_INDEX_URL` 一样
 
 ## 安全说明
 

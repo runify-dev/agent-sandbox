@@ -42,6 +42,9 @@ odfpy
 
 # PPT
 python-pptx
+# 内置技能用到：markitdown 把 xlsx/docx/pptx 转成 Markdown 快速查看（xlsx 技能），defusedxml 安全解析 OOXML（docx/pptx/xlsx 技能的脚本）
+markitdown[xlsx,docx,pptx]
+defusedxml
 
 # PDF
 pypdf

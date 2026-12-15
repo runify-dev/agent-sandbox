@@ -11,8 +11,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # 构建时可指定镜像源加速，例如：
 #   --build-arg APT_MIRROR=https://mirrors.aliyun.com --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+#   --build-arg NPM_REGISTRY=https://registry.npmmirror.com
 ARG APT_MIRROR=
 ARG PIP_INDEX_URL=
+ARG NPM_REGISTRY=
 
 RUN if [ -n "$APT_MIRROR" ]; then \
         sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
@@ -31,6 +33,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 #   pandoc       markdown / html / docx 互转（pypandoc 依赖）
 #   tesseract    OCR，含简体中文
 #   pango        weasyprint（HTML 转 PDF）依赖
+#   qpdf         PDF 合并、拆分、加解密、修复（内置技能 pdf 用到）
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libreoffice-writer \
@@ -43,6 +46,7 @@ RUN apt-get update \
         libpango-1.0-0 \
         libpangoft2-1.0-0 \
         fonts-wqy-zenhei \
+        qpdf \
     && rm -rf /var/lib/apt/lists/*
 
 # 常用命令行工具与数据库客户端（git 走 HTTPS_PROXY，只支持 https 克隆，ssh 方式不可用）
@@ -64,6 +68,17 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# 内置技能（runtime/skills，改编自 Anthropic 的 document-skills）用到的 npm 包，装到全局目录：
+#   docx       生成 Word（docx 技能）        pptxgenjs  生成 PPT（pptx 技能）
+#   react / react-dom / react-icons / sharp  PPT 里的图标渲染成图片（pptx 技能）
+#   pdf-lib    处理 PDF、填表单（pdf 技能的参考文档）
+# 按大版本固定，避免上游改 API 让技能里的写法失效。NODE_PATH 让任何目录下的脚本都能 require 到它们
+RUN npm install -g ${NPM_REGISTRY:+--registry=$NPM_REGISTRY} \
+        docx@9 pptxgenjs@4 react@19 react-dom@19 react-icons@5 sharp@0.35 pdf-lib@1 \
+    && npm cache clean --force \
+    && rm -rf /root/.npm
+ENV NODE_PATH=/usr/local/lib/node_modules
 
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} -r /tmp/requirements.txt && rm /tmp/requirements.txt
@@ -88,7 +103,7 @@ RUN install -m 644 /tmp/ctx.py "$(python3 -c 'import sysconfig; print(sysconfig.
     && chmod 755 /usr/local/bin/ctx \
     && ctx --help >/dev/null
 
-# 内置技能（runtime/skills/<技能名>/，格式和用户技能相同）：放在 /opt/skills，只读。
+# 内置技能（runtime/skills/<技能名>/，格式和用户技能相同，来源见 runtime/skills/README.md）：放在 /opt/skills，只读。
 # 模型用 ctx skills 列出和搜索技能，靠的是每个 SKILL.md 的 frontmatter（name、description），
 # 所以先用 ctx skills --check 严格检查：缺 SKILL.md、缺 name / description、name 和目录名不一致都构建失败。
 # 有 run.sh 的技能装成同名命令放进 /usr/local/bin：在 PATH 的前面，/opt/user/bin 里的同名文件覆盖不了；

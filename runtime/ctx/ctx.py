@@ -1231,6 +1231,8 @@ def _read_skill(d, source):
             info["problems"].append("frontmatter 缺少 description")
     if not SKILL_NAME_RE.match(name):
         info["problems"].append("目录名要用小写字母、数字和短横线")
+    # 显示时截断，搜索打分用完整描述（官方技能的英文描述很长，截掉的部分也要能搜到）
+    info["description_full"] = desc
     info["description"] = desc if len(desc) <= SKILL_DESC_MAX else desc[:SKILL_DESC_MAX - 1] + "…"
     return info
 
@@ -1266,7 +1268,7 @@ def _all_skills(source="all"):
 def _skill_tf(s):
     """名字和描述比正文重要：名字 ×3、描述 ×2、正文 ×1。"""
     tf = Counter()
-    for text, w in ((s["name"] + " " + s["name"].replace("-", " "), 3.0), (s["description"], 2.0),
+    for text, w in ((s["name"] + " " + s["name"].replace("-", " "), 3.0), (s["description_full"], 2.0),
                     (s["body"], 1.0)):
         for tok, v in term_freq(text).items():
             tf[tok] += v * w
@@ -1321,6 +1323,7 @@ def skills(search=None, k=5, source="all"):
         items = out
     for s in items:
         s.pop("body", None)
+        s.pop("description_full", None)
         s.setdefault("overrides", False)
     return {"query": search or None, "skills": items, "total": total,
             "builtin_dir": _builtin_skills_dir(), "user_dir": _user_skills_dir()}
