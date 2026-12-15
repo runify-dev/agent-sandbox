@@ -580,7 +580,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能都改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -591,6 +591,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [slack-gif-creator](runtime/skills/slack-gif-creator/SKILL.md) | 做 GIF 动图、表情包：缓动动画、渐变背景、颜色和大小优化、校验 | pillow、imageio、numpy |
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
+| [svg-creation](runtime/skills/svg-creation/SKILL.md) | 用代码画 SVG 图标、插画、示意图和 SVG 动画；`svgkit.py` 检查安全性并渲染成 PNG 预览，逐帧 SVG 合成 GIF | rsvg-convert（librsvg2-bin）、defusedxml、pillow |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次
 - `/opt/skills` 在只读的根文件系统里，模型改不了也删不掉。要定制时复制到 `/opt/user/skills/` 再改

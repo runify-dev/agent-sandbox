@@ -34,6 +34,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 #   tesseract    OCR，含简体中文
 #   pango        weasyprint（HTML 转 PDF）依赖
 #   qpdf         PDF 合并、拆分、加解密、修复（内置技能 pdf 用到）
+#   librsvg2-bin rsvg-convert，把 SVG 渲染成 PNG（内置技能 svg-creation 用到）
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libreoffice-writer \
@@ -47,6 +48,7 @@ RUN apt-get update \
         libpangoft2-1.0-0 \
         fonts-wqy-zenhei \
         qpdf \
+        librsvg2-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # 常用命令行工具与数据库客户端（git 走 HTTPS_PROXY，只支持 https 克隆，ssh 方式不可用）

@@ -11,6 +11,12 @@
 - 版本：commit `c82f95bc9d46711013adb11f692bcd915f559ce0`
 - 许可证：Apache License 2.0，每个技能目录里的 `LICENSE.txt` 是原文
 
+`svg-creation` 改编自社区仓库 dvy1987/agent-loom：
+
+- 仓库：https://github.com/dvy1987/agent-loom（技能在 `.agents/skills/svg-creation/`）
+- 版本：commit `54960e6b73986113709765f8515650589be64198`
+- 许可证：MIT，`svg-creation/LICENSE.txt` 是原文
+
 ### 改动
 
 脚本（`scripts/`、`LICENSE.txt`、模板和 schema）和上游一致，没有修改。改动的只有说明文档，修改过的文件开头都有注释说明：
@@ -23,6 +29,7 @@
 - `slack-gif-creator/SKILL.md`：代码示例加了 `sys.path.insert` 一行，core 模块才能从技能目录导入；补充说明里写了中文字体（`draw_text` 用的默认字体没有中文）和其他聊天软件的表情限制
 - `canvas-design/SKILL.md`：字体目录改成绝对路径；"需要什么字体就下载"改成只用已有字体；补充说明里写了可用的绘图库、中文字体（canvas-fonts 里都是西文字体，各自带 OFL 许可证）和检查方法
 - `theme-factory/SKILL.md`：`theme-showcase.pdf`、`themes/` 改成绝对路径；补充说明里写了怎么把示例 PDF 发给用户、主题名中文对照、中文字体替换和怎么套到 pptx / docx 上
+- `svg-creation/SKILL.md`：删去了调用原仓库其他技能和写原项目日志的步骤；位图转矢量改成说明沙箱里没有 vtracer / Potrace；交付改成保存到 `output/` 并上传；补充说明里写了"画完必须渲染查看"、中文字体、动画只能在浏览器里看、逐帧合成 GIF，以及 references 里提到但沙箱没有的工具。`references/github-safe-smil.md` 的 DNA 示例用了 `xlink:href` 却没声明 `xmlns:xlink`，严格的 XML 解析会失败，补上了声明；`references/` 其余内容没改。新增 `scripts/svgkit.py`：检查 XML、`viewBox`、脚本 / 事件 / 外部链接、重复 id、中文字体，用 rsvg-convert 渲染 PNG，逐帧合成 GIF
 - `pdf/FORMS.md`、`pdf/REFERENCE.md`：脚本路径改成绝对路径；pdf-lib 的 ESM `import` 改成 `require`
 - 新增 `test.sh`（每个技能一个）：构建镜像时用沙箱用户跑一遍主流程，失败则构建失败
 
@@ -32,3 +39,5 @@
 2. 重新应用上面的文档改动，更新本文件和各 SKILL.md 开头注释里的 commit
 3. 检查上游 SKILL.md 新提到的依赖（npm 包、pip 包、命令行工具）是否已经装进镜像
 4. 构建镜像，`test.sh` 全部通过
+
+svg-creation 的上游不是 Anthropic 的仓库，升级时同样替换目录（保留 `scripts/svgkit.py` 和 `test.sh`），重新应用上面的改动
