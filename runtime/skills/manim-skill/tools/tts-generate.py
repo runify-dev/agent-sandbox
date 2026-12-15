@@ -6,7 +6,8 @@ agent-sandbox 改编自 Yusuke710/manim-skill 的 tools/tts-generate.py（MIT，
 命令行参数、narration.txt 格式、timestamps.json 格式和按行缓存的方式保持不变；
 后端从 kokoro 包（依赖 PyTorch、运行时联网下载模型）换成 sherpa-onnx + 镜像里预装的
 Kokoro v1.1-zh 全精度模型（/opt/models/kokoro-multi-lang-v1_1），默认音色改成中文女声 zf_001，
-加了 --speed / --pause / --list-voices，每条之后留一小段停顿，片段用 wav 无损拼接后只编码一次 mp3。
+加了 --speed / --pause / --list-voices，每条之后留一小段停顿，片段用 wav 无损拼接后只编码一次 mp3；
+推理线程数按容器的 CPU 配额（cgroup）决定，不按宿主机核数。
 
 Usage:
     python3 tts-generate.py --narration narration.txt                # 默认中文女声 zf_001
@@ -66,6 +67,25 @@ def parse_subtitles(narration_path):
 _TTS = None
 
 
+def cpu_limit():
+    """容器实际能用的 CPU 数。docker --cpus 是 cgroup 配额，os.cpu_count() 看到的仍是宿主机全部核数；
+    线程开得比配额多会互相抢时间片，反而更慢。"""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    try:  # cgroup v2："<quota> <period>" 或 "max <period>"
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            n = min(n, max(1, -(-int(quota) // int(period))))
+    except (OSError, ValueError):
+        try:  # cgroup v1
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+            if quota > 0:
+                n = min(n, max(1, -(-quota // period)))
+        except (OSError, ValueError):
+            pass
+    return n
+
+
 def get_tts():
     global _TTS
     if _TTS is None:
@@ -80,7 +100,7 @@ def get_tts():
                     tokens=str(m / "tokens.txt"), data_dir=str(m / "espeak-ng-data"),
                     dict_dir=str(m / "dict"),
                     lexicon=f"{m / 'lexicon-us-en.txt'},{m / 'lexicon-zh.txt'}"),
-                num_threads=min(4, os.cpu_count() or 2), provider="cpu"),
+                num_threads=min(4, cpu_limit()), provider="cpu"),
             rule_fsts=",".join(str(m / f) for f in ("date-zh.fst", "phone-zh.fst", "number-zh.fst")),
             max_num_sentences=1)
         _TTS = sherpa_onnx.OfflineTts(cfg)

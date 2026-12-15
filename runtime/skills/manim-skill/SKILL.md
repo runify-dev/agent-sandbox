@@ -6,7 +6,7 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 本文件改编自 Yusuke710/manim-skill（https://github.com/Yusuke710/manim-skill/tree/a0048d9e265499038f34a9aa58ff16d306b5034c/skills/manim-skill），MIT License，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
 旁白按中文口语写；会话目录改到 output/；文字用 Text + 文泉驿（中文不能进 LaTeX）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
-Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py；
+Phase 2 补充了 timestamps.json 的结构；Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py；
 末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
 
@@ -70,6 +70,16 @@ python "<TOOLS_DIR>/tts-generate.py" --narration narration.txt
 (agent-sandbox) Offline Kokoro v1.1-zh, Chinese female voice `zf_001` by default; `--voice zm_010` for a male voice, `--list-voices` for all 100 Chinese voices. `--speed 0.9` speaks slower, `--pause 0.5` leaves longer gaps between lines. Synthesis takes roughly 0.3–0.5× the audio length (a 3-minute narration ≈ 1–2 minutes), so for long videos run it in batches of scenes if a command might time out. Unchanged lines are served from `.tts-cache/`.
 
 Produces `voiceover.mp3` and `timestamps.json`. The run prints how many clips it found — confirm it matches your narration line count (a mismatch means the block didn't parse; fix the format in `narration.txt`). **Read `timestamps.json` before writing code** — each `duration_s` is the exact time budget for that subtitle's segment.
+
+(agent-sandbox) `timestamps.json` is an object, not a list — the segments are under `subtitles`:
+
+```json
+{"total_duration_s": 176.0, "subtitles": [{"index": 0, "text": "今天我们一起来学习二元一次方程。", "start_s": 0.0, "end_s": 3.4, "duration_s": 3.4}, ...]}
+```
+
+```
+python3 -c "import json; d = json.load(open('timestamps.json')); [print(x['index'], x['duration_s'], x['text']) for x in d['subtitles']]; print('total', d['total_duration_s'])"
+```
 
 ### Phase 3: Code
 
@@ -167,6 +177,7 @@ Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-
 
 - **已预装**：manim 0.22、LaTeX（texlive-latex-base / latex-extra / fonts-recommended + dvisvgm）、ffmpeg、离线配音（sherpa-onnx + Kokoro v1.1-zh 模型，在 `/opt/models/kokoro-multi-lang-v1_1`）。不要安装任何东西，也不要尝试在线配音服务。
 - **配音**：旁白每一行同时是屏幕上的字幕，所以写成通顺的口语短句；公式、符号、单位都写成读法（`x 的平方`、`根号 2`、`每秒 3 米`）。用户嫌声音不好听，可以换音色（`--list-voices`，`zf_` 开头是女声、`zm_` 开头是男声）或调 `--speed`。
+- **配音耗时**：合成速度取决于沙箱分到的 CPU，1 核时每秒音频约要 1.6 秒，2 核约 0.45 秒，4 核约 0.3 秒（50 句、约 3 分钟的旁白，1 核要 5 分钟左右）。所以合成命令要单独执行，并把这次执行的超时设得足够长（按音频时长 × 2 估算），不要和渲染放在一次执行里。没改动的句子走缓存（`.tts-cache/`），只改几句时重跑只合成改过的那几句。
 - **中文**：中文一律用 `Text("…", font="WenQuanYi Micro Hei")`（细一点用 `WenQuanYi Micro Hei`，粗一点用 `WenQuanYi Zen Hei`）；公式用 `MathTex`。`Tex` / `MathTex` 里出现中文会编译失败。
 - **公式里要带说明文字**：拆成两个对象并排，如 `VGroup(MathTex(r"v = \frac{s}{t}"), Text("（速度 = 路程 ÷ 时间）", font=ZH, font_size=28)).arrange(RIGHT)`。
 - **分辨率**：调试用上文的 854×480 / 15fps；用户满意后，把 `config.pixel_width/height` 改成 1920×1080、`frame_rate` 改成 30 重新渲染一次作为交付版本。渲染很快（十几秒的视频几秒钟），但场景很多时分批渲染，避免单条命令超时。

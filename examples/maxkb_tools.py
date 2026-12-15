@@ -33,7 +33,7 @@ MaxKB 的一个工具就是一个函数，所以每个函数都自带 import，�
 def run_command(code: str, api_key: str, scope: str = "test", session: str = "",
                 language: str = "bash",
                 base_url: str = "http://localhost:8090",
-                timeout: int = 600) -> dict:
+                timeout: int = 600):
     """
     调用 sandbox 执行代码或命令。
 
@@ -48,12 +48,14 @@ def run_command(code: str, api_key: str, scope: str = "test", session: str = "",
         timeout:   代码最长执行时间（秒），超过服务端 SANDBOX_MAX_TIMEOUT 时按上限处理；
                    HTTP 请求会多等 30 秒
 
-    返回（统一响应，HTTP 状态码永远是 200）:
-        成功: {"code": 0, "message": "ok",
-               "data": {"stdout", "stderr", "exit_code", "timed_out", "truncated", "duration_ms"}}
-        失败: {"code": 非 0, "message": "错误原因", "data": null}
-              比如 20001 language 不对，20003 容器数达到上限，40002 用了保留的环境变量名
-        代码本身出错（异常、非 0 退出、超时）不算失败，code 仍是 0，看 data 里的 exit_code / timed_out
+    返回:
+        成功（exit_code 为 0、没有超时、没有截断、没有被拦截的网络请求）: 只返回 stdout 字符串
+        其他情况返回完整的统一响应，方便看出错原因:
+        代码出错: {"code": 0, "message": "ok",
+                   "data": {"stdout", "stderr", "exit_code", "timed_out", "truncated", "duration_ms",
+                            "needs_user_action"（有请求被拦截时才有）}}
+        接口失败: {"code": 非 0, "message": "错误原因", "data": null}
+                  比如 20001 language 不对，20003 容器数达到上限，40002 用了保留的环境变量名
 
     网络访问:
         沙箱只能访问白名单里的网站和用户批准过的网站，内网地址和允许端口以外的端口始终不能访问。
@@ -99,7 +101,15 @@ def run_command(code: str, api_key: str, scope: str = "test", session: str = "",
         timeout=timeout + 30,
     )
     resp.raise_for_status()  # 只有网络错误、服务不可达时才会抛异常
-    return resp.json()
+    result = resp.json()
+    data = result.get("data") or {}
+    if (result.get("code") == 0
+            and data.get("exit_code") == 0
+            and not data.get("timed_out")
+            and not data.get("truncated")
+            and not data.get("needs_user_action")):
+        return data.get("stdout", "")
+    return result
 
 
 def list_allowed_sites(api_key: str, scope: str = "test",

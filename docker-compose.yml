@@ -17,6 +17,9 @@ services:
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:?SANDBOX_API_KEY is required}
       SANDBOX_IMAGE: agent-sandbox-runtime:latest
       SANDBOX_DATA_ROOT: ${SANDBOX_DATA_ROOT:-/opt}
+      # 每个沙箱容器的资源上限。做视频配音、渲染、截图时 1 核偏慢，建议 2～4 核
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-1.0}
+      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1024}
       # none：断网；proxy：只能通过白名单代理访问外网
       SANDBOX_NETWORK: ${SANDBOX_NETWORK:-proxy}
       SANDBOX_EGRESS_ALLOWLIST: ${SANDBOX_EGRESS_ALLOWLIST:-pypi.org,files.pythonhosted.org,registry.npmjs.org}

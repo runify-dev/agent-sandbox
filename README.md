@@ -478,7 +478,7 @@ def download_from_sandbox(scope: str, session: str | None, path: str, dest: str)
 | `SANDBOX_RUNTIME` | 空(runc) | 设为 `runsc` 使用 gVisor |
 | `SANDBOX_NETWORK` | `none`（compose 中为 `proxy`） | 见下方「网络与白名单」 |
 | `SANDBOX_MEMORY_MB` | `1024` | 每个容器的内存上限 |
-| `SANDBOX_CPUS` | `1.0` | 每个容器的 CPU 上限 |
+| `SANDBOX_CPUS` | `1.0` | 每个容器的 CPU 上限。离线配音、视频渲染、浏览器截图都吃 CPU：1 核时 3 分钟的配音要合成 5 分钟左右，建议 2～4 核 |
 | `SANDBOX_PIDS_LIMIT` | `256` | 每个容器的进程数上限 |
 | `SANDBOX_TMP_MB` | `512` | `/tmp` 的 tmpfs 大小（计入内存） |
 | `SANDBOX_UID` / `SANDBOX_GID` | `1000` | 容器内运行用户，工作区会被 chown 给它 |
