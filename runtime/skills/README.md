@@ -32,7 +32,7 @@
 
 ### 改动
 
-脚本（`scripts/`、`LICENSE.txt`、模板和 schema）和上游一致，没有修改。改动的只有说明文档，修改过的文件开头都有注释说明：
+脚本（`scripts/`、`LICENSE.txt`、模板和 schema）和上游一致，没有修改（下面写明的新增脚本除外）。改动的只有说明文档，修改过的文件开头都有注释说明：
 
 - `SKILL.md`：
   - `description` 前加了中文描述，`ctx skills` 搜索主要靠它匹配
@@ -47,12 +47,13 @@
 - `manim-skill/tools/`：`lint-subtitles.py` 未改；`tts-generate.py` 的命令行和输出格式不变，合成后端从 kokoro 包（依赖 PyTorch、运行时联网下载模型）换成 sherpa-onnx + 预装模型，加了 `--speed`、`--pause`、`--list-voices`，推理线程数按容器的 CPU 配额（cgroup）决定；没带 `video_viewer.py`；新增 `merge-subtitles.py`：按场景时长合并各场景的 .srt
 - 配音模型：Kokoro v1.1-zh（[hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache 2.0）的 sherpa-onnx 打包版 [csukuangfj/kokoro-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1)，固定在 commit `423bfb9`，构建时下载到 `/opt/models/kokoro-multi-lang-v1_1`，文件清单和 SHA256 在 `runtime/models/kokoro-multi-lang-v1_1.sha256`（升级模型时重新生成）
 - data、finance 插件的 8 个 `SKILL.md`：连接器（MCP 数据仓库、ERP）的提示改成本沙箱的数据来源说明（上传的文件、预装的数据库客户端）；补充说明里写了已预装的库、中文和交付方式。`data-visualization` 的样式代码补了中文字体（`plt.style.use` 会覆盖字体），plotly 示例的 `fig.show()` 改成存离线 HTML。`build-dashboard` 的模板字体加了中文字体，第 7 步改成内嵌图表库、`webshot` 截图检查、上传，补充说明里加了数据大屏的做法；新增 `scripts/inline_assets.py`：把模板里 CDN 上的 Chart.js 换成内嵌的本地副本。`financial-statements` 补充了按《企业会计准则》列示和勾稽校验
+- `pptx/SKILL.md`：图标、图表、渲染预览三处加了指向补充说明的括注；补充说明里加了图标速查表、PPT 图表用原生图表不用 matplotlib。新增 `scripts/icons.js`（图标在内存里渲染成 PNG，名字写错时报错并给出相近的名字，`search` 按关键词查名字）、`scripts/charts.js`（`addChart` 一行生成样式统一的原生图表，处理掉 gotchas 里图表的坑）、`scripts/build.sh`（生成、校验、转 PDF、转图片一条命令做完）；`test.sh` 覆盖这三个脚本，并检查速查表里的图标名都存在
 - `pdf/FORMS.md`、`pdf/REFERENCE.md`：脚本路径改成绝对路径；pdf-lib 的 ESM `import` 改成 `require`
 - 新增 `test.sh`：构建镜像时用沙箱用户跑一遍主流程，失败则构建失败。纯文档的技能（`explore-data`、`statistical-analysis`、`validate-data`、`financial-statements`、`variance-analysis`）没有单独的测试，它们用到的库由 `analyze/test.sh` 检查
 
 ### 升级
 
-1. 下载上游新版本，替换这几个技能目录（保留 `test.sh`）
+1. 下载上游新版本，替换这几个技能目录（保留 `test.sh` 和 `pptx/scripts/` 下新增的 `icons.js`、`charts.js`、`build.sh`）
 2. 重新应用上面的文档改动，更新本文件和各 SKILL.md 开头注释里的 commit
 3. 检查上游 SKILL.md 新提到的依赖（npm 包、pip 包、命令行工具）是否已经装进镜像
 4. 构建镜像，`test.sh` 全部通过

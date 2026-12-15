@@ -6,7 +6,8 @@ license: Complete terms in LICENSE.txt
 <!--
 本文件改编自 Anthropic 的 pptx 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/pptx），Apache License 2.0，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pptx/ 下的绝对路径；
-"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
+"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；图标、图表、渲染预览三处加了指向补充说明的括注；
+末尾加了"agent-sandbox 补充说明"一节（含新增脚本 icons.js、charts.js、build.sh 的用法）。正文其余内容未改。
 -->
 
 # PPTX creation, editing, and analysis
@@ -49,13 +50,13 @@ Paths are absolute paths under `/opt/skills/pptx/` (agent-sandbox: upstream used
 - **Every `addText` call without a `placeholder` needs `isTextBox: true`** — without it the shape lacks `txBox="1"`, so screen readers announce the text as a "graphic" instead of a text box. No visual change.
 - **Text boxes have built-in internal padding** — set `margin: 0` whenever text must align with a shape, line, or icon at the same x.
 - **Speaker notes go in `slide.addNotes("...")`** (plain text, once per slide), never in a text box on the slide.
-- **Keep charts native.** Use `addChart()` for everything PowerPoint can chart (pass an array of `{type, data, options}` for combos). For PowerPoint-native features the library doesn't expose (trendlines, error bars), compute the extra series yourself or post-process the generated OOXML — do not fall back to a rendered image. Only chart types PowerPoint has no native form for (Sankey, network, chord) go in as images.
+- **Keep charts native.** Use `addChart()` for everything PowerPoint can chart (pass an array of `{type, data, options}` for combos). For PowerPoint-native features the library doesn't expose (trendlines, error bars), compute the extra series yourself or post-process the generated OOXML — do not fall back to a rendered image. Only chart types PowerPoint has no native form for (Sankey, network, chord) go in as images.（本沙箱：常见图表用 `charts.js` 的 `addChart` 一行生成，下面几条坑它都处理了，见末尾补充说明）
 - **Default charts render bare** — no title, no data labels, dated palette. Set `showTitle` + `title`, `showValue: true` + `dataLabelPosition`, `chartColors: [...]` from your palette, and quiet the frame (`catAxisLabelColor`/`valAxisLabelColor`, `valGridLine: { color, size }`, `catGridLine: { style: "none" }`, `showLegend: false` for a single series).
 - **On a stacked bar or column chart, `dataLabelPosition` must be `ctr`, `inEnd`, or `inBase`.** `outEnd` **corrupts the file**.
 - **A combo series using `secondaryValAxis`/`secondaryCatAxis` needs both `valAxes` and `catAxes` on the chart options, two entries each.** Without them pptxgenjs writes axis *ids* it never declares, and PowerPoint **discards that chart** and reports the file as corrupt. Supplying only `valAxes` is not enough.
 - **After `writeFile()`, run `python3 /opt/skills/pptx/scripts/office/validate.py deck.pptx`.** It reports many of the chart and slide-XML faults PowerPoint refuses or repairs, the two above among them, and names the fix for each. Fix them in your generator, not by hand-editing the packed XML.
 - **Never reorder the children of `<p:presentation>`.** pptxgenjs writes `<p:notesMasterIdLst>` right after `<p:sldIdLst>` and points both masters at one theme part. PowerPoint reads that happily — move the element and the same deck becomes unopenable.
-- **Icons:** render `react-icons` to SVG (`ReactDOMServer.renderToStaticMarkup`), rasterize with `sharp` at ≥256px, and insert via `addImage({ data: "image/png;base64," + buf.toString("base64") })` — the `image/png;base64,` prefix is required (`react-icons`, `react`, `react-dom`, and `sharp` are preinstalled（本沙箱禁止安装，见末尾补充说明）).
+- **Icons:** render `react-icons` to SVG (`ReactDOMServer.renderToStaticMarkup`), rasterize with `sharp` at ≥256px, and insert via `addImage({ data: "image/png;base64," + buf.toString("base64") })` — the `image/png;base64,` prefix is required (`react-icons`, `react`, `react-dom`, and `sharp` are preinstalled（本沙箱禁止安装，见末尾补充说明）).（本沙箱：直接用 `icons.js` 的 `await icon("FaLeaf", "FFFFFF")`，不要先把图标导出成文件再检查，见末尾补充说明）
 - **`defineSlideMaster()` creates a slide *layout*, not a master** — one `slideLayoutN.xml` per call, under a single master you cannot change. Call them layouts when talking to the user.
 - **`pres.company` and a `defineSlideMaster()` `title` are written into the XML unescaped** — an `&` in either (`"Harrow & Sons"`) leaves `docProps/app.xml` or the layout unparseable, and `validate.py` fails. Write `&amp;` there, and in the matching `masterName`. `title`, `subject`, `author`, section titles, `objectName`, notes and slide text are escaped for you.
 
@@ -258,7 +259,7 @@ Convert the slides to images (see [Converting to Images](#converting-to-images))
 
 ## Converting to Images
 
-Convert presentations to individual slide images for visual inspection:
+Convert presentations to individual slide images for visual inspection（本沙箱：用 `build.sh` 一条命令完成生成、校验和下面这几步，见末尾补充说明）:
 
 ```bash
 python3 /opt/skills/pptx/scripts/office/soffice.py --headless --convert-to pdf output.pptx
@@ -289,3 +290,32 @@ ls -1 "$PWD"/slide-*.jpg
   只设 `pres.theme` 的 `headFontFace` / `bodyFontFace` 时，主题里只写了西文字体，中文会落到 PowerPoint 的默认中文字体（等线）。
   上文 Typography 的 "Safe fonts" 都是西文字体，中文用微软雅黑即可；本地预览会换成文泉驿，字宽和微软雅黑接近但不完全一样，文本框留 10% 余量。
 - 中文字号可以比上文表格小一档：正文 14–16pt 仍然适用，标题 28–36pt 一般就够。
+- **生成 → 校验 → 看图，一条命令**：`sh /opt/skills/pptx/scripts/build.sh gen.js output/deck.pptx` 依次运行生成脚本、`validate.py`、转 PDF、转图片，哪一步失败就停在哪一步并说明原因；全部成功时打印每页图片的绝对路径（在 `preview/<文件名>/` 下，不在 `output/` 里，不会被当成交付文件），直接拿去看。从模板做的加 `--original 模板.pptx`；只想校验不渲染加 `--no-render`；已经生成好的 deck 省掉 `gen.js`。上文 File QA 和 Converting to Images 的命令不用再一条条跑，改完生成脚本重跑这一条即可。
+- **图标**：不要先把图标批量导出成 PNG、拼预览图或检查像素来确认图标对不对——直接在生成脚本里用：
+  ```js
+  const { icon } = require("/opt/skills/pptx/scripts/icons.js");
+  slide.addImage({ data: await icon("FaLeaf", "FFFFFF"), x: 1, y: 1, w: 0.5, h: 0.5 });   // 颜色 6 位 hex，默认 256px
+  ```
+  图标在内存里渲染，同样的参数只渲染一次；名字不存在时直接报错并给出相近的名字，按提示改名重跑。图标好不好看，在最后的视觉 QA 里和整页一起看。
+  先从下表选；表里没有的，用 `node /opt/skills/pptx/scripts/icons.js search <英文关键词>...` 一次查多个词（如 `search drone vaccine`），再挑一个名字。同一份 PPT 尽量都用 `Fa` 开头的（Font Awesome 6），风格才统一。
+
+  | 主题 | 图标名 |
+  |---|---|
+  | 增长、数据、财务 | `FaChartLine` `FaChartColumn` `FaChartPie` `FaArrowTrendUp` `FaArrowTrendDown` `FaPercent` `FaCoins` `FaMoneyBillWave` `FaSackDollar` `FaHandHoldingDollar` |
+  | 目标、战略、成果 | `FaBullseye` `FaRocket` `FaFlag` `FaTrophy` `FaStar` `FaRoute` `FaPuzzlePiece` `FaLayerGroup` `FaSitemap` `FaCircleCheck` `FaListCheck` `FaClipboardCheck` |
+  | 人、团队、客户 | `FaUser` `FaUsers` `FaUserTie` `FaPeopleGroup` `FaHandshake` `FaHeadset` `FaComments` `FaThumbsUp` `FaHeart` `FaHandHoldingHeart` `FaChalkboardUser` |
+  | 技术、数字化 | `FaCode` `FaDatabase` `FaServer` `FaCloud` `FaCloudArrowUp` `FaRobot` `FaMicrochip` `FaLaptop` `FaMobileScreen` `FaWifi` `FaLink` `FaGear` |
+  | 安全、合规、风险 | `FaShieldHalved` `FaLock` `FaKey` `FaScaleBalanced` `FaTriangleExclamation` `FaFileContract` `FaCertificate` |
+  | 办公、文档、时间 | `FaFileLines` `FaPenToSquare` `FaBook` `FaGraduationCap` `FaBullhorn` `FaEnvelope` `FaPhone` `FaCalendarDays` `FaClock` `FaMagnifyingGlass` `FaLightbulb` |
+  | 环保、能源、自然 | `FaLeaf` `FaSeedling` `FaTree` `FaRecycle` `FaEarthAsia` `FaGlobe` `FaWater` `FaDroplet` `FaWind` `FaSun` `FaSolarPanel` `FaBolt` `FaPlug` `FaFire` `FaSnowflake` `FaTemperatureHigh` `FaTrashCan` |
+  | 产业、物流、出行 | `FaIndustry` `FaBuilding` `FaWarehouse` `FaTruck` `FaBoxOpen` `FaCartShopping` `FaTractor` `FaCar` `FaBus` `FaBicycle` `FaPlane` `FaLocationDot` `FaHouse` |
+  | 医疗、生活 | `FaHospital` `FaStethoscope` `FaPills` `FaFlask` `FaDna` `FaUtensils` `FaShirt` |
+- **图表**：常见图表用 `charts.js` 一行生成，上文 gotchas 里图表的坑（选项对象被改写、堆叠图标签位置、双轴组合图的轴、hex 和主题色、图表文字字体）都处理好了，各图表的标签样式也自动一致：
+  ```js
+  const { addChart } = require("/opt/skills/pptx/scripts/charts.js");
+  addChart(slide, pres, THEME, "column", [{ name: "收入", labels: ["Q1", "Q2", "Q3"], values: [120, 150, 138] }],
+           { x: 0.5, y: 1.3, w: 5.5, h: 3.6, title: "季度收入（万元）", format: "#,##0" });
+  addChart(slide, pres, THEME, "combo", { bars: [收入系列], lines: [增长率系列] }, { x, y, w, h, format: "#,##0", lineFormat: "0%" });
+  ```
+  种类：`column` `bar` `stackedColumn` `stackedBar` `percentColumn` `percentBar` `line` `area` `pie` `doughnut` `combo`（柱形 + 折线，折线默认走右侧第二根轴）。简写选项：`title`、`format`（数字格式）、`lineFormat`、`labels: false`、`legend`、`onDark: true`（深色底）、`colors`；pptxgenjs 的其他图表选项照写，会覆盖默认值。颜色用的是主题色，`pres.writeFile()` 之后照常 `applyTheme`。
+  **PPT 里的图表不要用 matplotlib 画成图片再插入**（data-visualization 技能是给单独交付的图片和报告用的）：原生图表在 PowerPoint 里能改数据、跟主题变色，也省掉画图、看图、调整的来回。只有 PowerPoint 没有的图表类型（桑基图、网络图、地图等）才用图片。

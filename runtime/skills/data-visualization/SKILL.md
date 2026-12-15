@@ -320,4 +320,5 @@ Before sharing a visualization:
 - **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能。
 - **中文字体**：镜像的 matplotlib 默认字体已经是文泉驿，但 `plt.style.use(...)`、`sns.set_theme()`、`sns.set_style()` 会把字体列表改回英文字体，之后中文就变成方块。用了这些之后再执行一次 `plt.rcParams.update({"font.sans-serif": ["WenQuanYi Micro Hei", "DejaVu Sans"], "axes.unicode_minus": False})`（上文的样式代码已经加上了）。
 - **plotly**：`fig.show()` 在沙箱里没有效果。交互图用 `fig.write_html("x.html", include_plotlyjs=True)` 存成内嵌了 plotly.js 的单个文件，断网也能打开（不要用 `include_plotlyjs="cdn"`）。没装 kaleido，`fig.write_image` 用不了：要静态图片就用 `webshot x.html -o x.png` 截图，或者改用 matplotlib。plotly 的地图（`scatter_geo`、`choropleth` 等）要联网下载地图数据，在沙箱里画不出来：按地区的数据改用排序条形图，或用 matplotlib 画。
+- **PPT 里的图表不归这个技能**：要放进 PPT 的柱形、折线、饼图等，用 pptx 技能的 `charts.js` 生成 PowerPoint 原生图表（能改数据、跟主题变色），不要用 matplotlib 画成图片再插入。只有 PowerPoint 没有的类型（桑基图、网络图、地图等）才在这里画好图片给 pptx 用。
 - **检查**：图存好后用读图工具看一眼（中文是否正常、标签是否重叠、配色是否清楚）再交付。HTML 图表用 `webshot` 截图后看。
