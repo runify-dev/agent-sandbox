@@ -1,0 +1,59 @@
+#!/bin/sh
+# manim-skill 技能的测试（agent-sandbox 加的，不是上游文件）：构建镜像时用沙箱用户运行，失败则构建失败。
+# 按 SKILL.md 的流程走一遍：写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查 → 渲染
+# → 拼接 → 合并字幕 → 加字幕轨 / 烧进画面
+set -eu
+T=/opt/skills/manim-skill/tools
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+cd "$t"
+fail() { echo "manim-skill 测试失败：$1" >&2; tail -30 "$t/log" >&2 2>/dev/null || true; exit 1; }
+
+cat > script.py <<'PY'
+from manim import *
+
+config.pixel_width = 426
+config.pixel_height = 240
+config.frame_rate = 8
+ZH = "WenQuanYi Micro Hei"
+
+
+class Scene1_Derive(Scene):
+    def construct(self):
+        title = Text("求导", font=ZH, font_size=40).to_edge(UP)
+        a = MathTex(r"f'(x)", "=", r"\lim_{h \to 0}", r"\frac{(x+h)^2 - x^2}{h}")
+        b = MathTex(r"f'(x)", "=", r"2x")
+        self.add_subcaption("用定义一步步化简。", duration=2)
+        self.play(FadeIn(title), Write(a), run_time=1)
+        self.play(TransformMatchingTex(a, b), run_time=1)
+
+
+class Scene2_Graph(Scene):
+    def construct(self):
+        axes = Axes(x_range=[0, 3, 1], y_range=[0, 9, 3], x_length=5, y_length=3,
+                    axis_config={"include_numbers": True})
+        curve = axes.plot(lambda x: x ** 2, color=BLUE)
+        n = DecimalNumber(1.5, num_decimal_places=2).to_corner(UR)
+        self.add_subcaption("切线斜率等于 2x。", duration=2)
+        self.play(Create(axes), Create(curve), FadeIn(n), run_time=2)
+PY
+
+python3 "$T/lint-subtitles.py" script.py > log 2>&1 || fail "lint-subtitles.py"
+manim script.py Scene1_Derive Scene2_Graph > log 2>&1 || fail "manim 渲染（中文 Text、MathTex、TransformMatchingTex、坐标轴数字）"
+d=media/videos/script/240p8
+printf "file '%s'\nfile '%s'\n" "$d/Scene1_Derive.mp4" "$d/Scene2_Graph.mp4" > concat.txt
+ffmpeg -loglevel error -y -f concat -safe 0 -i concat.txt -c copy -movflags +faststart video_silent.mp4 > log 2>&1 || fail "ffmpeg 拼接"
+
+python3 "$T/merge-subtitles.py" concat.txt -o video.srt > log 2>&1 || fail "merge-subtitles.py"
+grep -q "切线斜率等于 2x" video.srt || fail "合并后的字幕缺少第二个场景"
+grep -q "00:00:02,000 --> 00:00:04,000" video.srt || fail "第二个场景的字幕没有按场景时长后移：$(cat video.srt)"
+
+ffmpeg -loglevel error -y -i video_silent.mp4 -i video.srt -map 0 -map 1 -c copy -c:s mov_text \
+    -metadata:s:s:0 language=chi -movflags +faststart video.mp4 > log 2>&1 || fail "加字幕轨"
+[ "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 video.mp4 | sort | tr '\n' ' ')" = "subtitle video " ] \
+    || fail "video.mp4 应该有一条视频轨和一条字幕轨"
+ffmpeg -loglevel error -y -i video_silent.mp4 \
+    -vf "subtitles=video.srt:force_style='FontName=WenQuanYi Micro Hei,FontSize=18,Outline=1'" \
+    -c:v libx264 -crf 23 burned.mp4 > log 2>&1 || fail "把字幕烧进画面"
+
+echo "manim-skill ok"

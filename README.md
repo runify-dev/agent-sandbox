@@ -17,7 +17,7 @@
 - chatA 的容器里根本没有挂载 chatB 的目录，对话之间真正隔离；`/opt/user` 所有对话共享
 - 不传 session 时，`/opt/workspace` 和 `/opt/user` 都是 scope 的长期空间
 - 第一次调用时创建容器，之后的调用通过 `exec` 复用；空闲超过 `SANDBOX_IDLE_TTL`（默认 10 分钟）自动销毁容器，**数据保留**
-- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
+- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
 
 建议在给模型的工具说明里写明：当前对话的工作目录是 `/opt/workspace`，生成的文件都放在这里；`/opt/user` 是用户的长期空间，只有用户明确要求时才使用。scope 和 session 由业务方根据当前会话填写，不要让模型传。
 
@@ -580,7 +580,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -591,6 +591,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [slack-gif-creator](runtime/skills/slack-gif-creator/SKILL.md) | 做 GIF 动图、表情包：缓动动画、渐变背景、颜色和大小优化、校验 | pillow、imageio、numpy |
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
+| [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），输出 MP4；暂不支持配音 | manim、LaTeX、ffmpeg |
 | [svg-creation](runtime/skills/svg-creation/SKILL.md) | 用代码画 SVG 图标、插画、示意图和 SVG 动画；`svgkit.py` 检查安全性并渲染成 PNG 预览，逐帧 SVG 合成 GIF | rsvg-convert（librsvg2-bin）、defusedxml、pillow |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次

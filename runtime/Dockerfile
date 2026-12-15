@@ -1,5 +1,19 @@
-# 沙箱运行时镜像：Python 3.13 + Node.js 22 + ffmpeg
+# 沙箱运行时镜像：Python 3.13 + Node.js 22 + ffmpeg + LibreOffice + LaTeX
 FROM node:22-bookworm-slim AS node
+
+# manim（内置技能 manim-skill 用的数学动画库）依赖的 manimpango、pycairo、moderngl 在 Python 3.13 下
+# 没有预编译的 wheel（x86_64 和 arm64 都没有），在这个阶段编译好，运行时镜像里不留编译器和头文件
+FROM python:3.13-slim-bookworm AS manim-wheels
+ARG APT_MIRROR=
+ARG PIP_INDEX_URL=
+RUN if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends gcc g++ pkg-config libcairo2-dev libpango1.0-dev libgl-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip wheel --no-deps ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} --wheel-dir /wheels \
+        "manimpango>=0.6,<1" "pycairo>=1.13,<2" "moderngl>=5,<6"
 
 FROM python:3.13-slim-bookworm
 
@@ -51,6 +65,18 @@ RUN apt-get update \
         librsvg2-bin \
     && rm -rf /var/lib/apt/lists/*
 
+# LaTeX：manim 的公式（MathTex / Tex）要用它编译，再用 dvisvgm 转成矢量图。
+# latex-extra 提供 manim 默认模板要的 standalone 宏包；中文不走 LaTeX（用 manim 的 Text + 文泉驿），所以不装 xelatex / ctex。
+# libpangocairo 是 manimpango 渲染文字要的运行库
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        texlive-latex-base \
+        texlive-latex-extra \
+        texlive-fonts-recommended \
+        dvisvgm \
+        libpangocairo-1.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
 # 常用命令行工具与数据库客户端（git 走 HTTPS_PROXY，只支持 https 克隆，ssh 方式不可用）
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -84,6 +110,13 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} -r /tmp/requirements.txt && rm /tmp/requirements.txt
+
+# manim：用上面编译好的 wheel，--only-binary 保证这三个包不会在这里退回源码编译（这里没有编译器）
+COPY --from=manim-wheels /wheels /tmp/manim-wheels
+RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} --find-links /tmp/manim-wheels \
+        --only-binary manimpango,pycairo,moderngl "manim==0.22.*" \
+    && rm -rf /tmp/manim-wheels \
+    && manim --version
 
 # matplotlib 默认字体不支持中文，图表里的中文会显示成方块
 RUN printf 'font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc

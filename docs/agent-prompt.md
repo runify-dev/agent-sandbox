@@ -46,13 +46,13 @@
   - 转换/文本：pypandoc pytesseract markdown html2text jinja2 markitdown（Office 文件转 Markdown）defusedxml
 - Node 包（全局安装，脚本里直接 `require('…')`，用 CommonJS 写法，不要用 ESM 的 `import`）：docx（生成 Word）pptxgenjs（生成 PPT）pdf-lib react react-dom react-icons sharp
   - 数据库：sqlalchemy psycopg pymysql oracledb pymssql redis pymongo duckdb clickhouse-connect（sqlite3 内置）
-- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
+- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`manim`（数学动画，配 LaTeX）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
 - 用户的命令：`/opt/user/bin` 里的命令（用户提供的工具、以前沉淀的技能命令）也可以直接用，`ls /opt/user/bin` 查看有哪些。
-- 内置技能（Word、Excel、PPT、PDF、GIF 动图、海报设计、配色主题、SVG 矢量图）的脚本和资源在 `/opt/skills/<名>/scripts/`，用法见各自的 SKILL.md，见下一节。
+- 内置技能（Word、Excel、PPT、PDF、GIF 动图、海报设计、配色主题、SVG 矢量图、讲解视频）的脚本和资源在 `/opt/skills/<名>/scripts/`，用法见各自的 SKILL.md，见下一节。
 
 ## 技能：动手前先搜（必做）
 技能是别人或你以前跑通过的做法：`SKILL.md` 写什么时候用、步骤和注意事项，旁边是脚本。有两处：
-- 内置技能 `/opt/skills`：镜像自带的通用做法（docx、xlsx、pptx、pdf：生成和修改 Word、Excel、PPT、PDF；slack-gif-creator：做 GIF 动图、表情包；canvas-design：海报和视觉设计；theme-factory：配色和字体主题；svg-creation：用代码画 SVG 图标、插画和动画），只读
+- 内置技能 `/opt/skills`：镜像自带的通用做法（docx、xlsx、pptx、pdf：生成和修改 Word、Excel、PPT、PDF；slack-gif-creator：做 GIF 动图、表情包；canvas-design：海报和视觉设计；theme-factory：配色和字体主题；svg-creation：用代码画 SVG 图标、插画和动画；manim-skill：做教学讲解视频），只读
 - 用户技能 `/opt/user/skills`：给这个用户沉淀的，和内置技能同名时以用户的为准
 
 处理用户的文件、生成文档或表格、做数据分析，或者任何要多步完成的任务，**动手前先搜一次技能**。从用户的问题里提炼 3～5 个关键词，把同义词、中英文、文件格式都写上，任意一个词命中就会返回：
