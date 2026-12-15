@@ -1,6 +1,7 @@
 # coding=utf-8
 """ctx 的单元测试：python3 -m unittest test_ctx（在 ctx 目录下运行）"""
 
+import contextlib
 import io
 import os
 import shutil
@@ -360,6 +361,95 @@ class TestJournal(Base):
             fh.write('{"id":"x","ts":"t","event":"file_delete","path":"a.txt"}\n')
         os.environ["CTX_JOURNAL"] = p
         self.assertEqual(ctx.journal()["items"][0]["path"], "a.txt")
+
+
+class TestSkills(Base):
+    def setUp(self):
+        super().setUp()
+        self.builtin = os.path.join(self.base, "skills")
+        os.environ["CTX_SKILLS_DIR"] = self.builtin
+        self.mk(self.builtin, "data-profile", "快速探查 Excel / CSV 的结构：工作表、表头行、每列类型和空值",
+                "## 用法\ndata-profile uploads/a.xlsx\n合并单元格要 ffill")
+        self.mk(self.builtin, "md-to-pdf", "Markdown 转 PDF，中文字体已配好", "weasyprint 渲染")
+        self.mk(self.builtin, "office-convert", "docx、xlsx、pptx 和 PDF 互转（LibreOffice）", "soffice")
+
+    def tearDown(self):
+        os.environ.pop("CTX_SKILLS_DIR", None)
+        super().tearDown()
+
+    def mk(self, root, name, desc, body="", raw=None):
+        d = os.path.join(root, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8") as f:
+            f.write(raw if raw is not None else "---\nname: %s\ndescription: %s\n---\n%s\n" % (name, desc, body))
+
+    def names(self, res):
+        return [s["name"] for s in res["skills"]]
+
+    def test_parse_frontmatter(self):
+        meta, body = ctx.parse_skill_md("---\nname: a\ndescription: >\n  第一行\n  第二行\n---\n正文\n")
+        self.assertEqual(meta, {"name": "a", "description": "第一行 第二行"})
+        self.assertEqual(body.strip(), "正文")
+        self.assertEqual(ctx.parse_skill_md("# 没有 frontmatter")[0], {})
+        self.assertEqual(ctx.parse_skill_md("---\nname: a\n没有结束")[0], {})
+
+    def test_list_and_override(self):
+        user_skills = os.path.join(self.user_root, "skills")
+        self.mk(user_skills, "monthly-report", "销售明细生成月度 PDF 报告")
+        self.mk(user_skills, "md-to-pdf", '"我改过的 PDF 模板"')
+        res = ctx.skills()
+        self.assertEqual(self.names(res), ["data-profile", "office-convert", "md-to-pdf", "monthly-report"])
+        mine = [s for s in res["skills"] if s["name"] == "md-to-pdf"][0]
+        self.assertEqual((mine["source"], mine["overrides"], mine["description"]), ("user", True, "我改过的 PDF 模板"))
+        self.assertEqual(self.names(ctx.skills(source="builtin")), ["data-profile", "md-to-pdf", "office-convert"])
+        self.assertNotIn("body", res["skills"][0])
+
+    def test_search(self):
+        # 用户原话"帮我看看这个表"字面上搜不到，模型改写成几个同义词后能搜到
+        res = ctx.skills("看看 表格 Excel xlsx 结构 分析")
+        self.assertEqual(self.names(res)[0], "data-profile")
+        self.assertEqual(self.names(ctx.skills("PDF 导出 生成pdf")), ["md-to-pdf", "office-convert"])
+        self.assertEqual(self.names(ctx.skills("ffill")), ["data-profile"])   # 正文也搜
+        self.assertEqual(self.names(ctx.skills("视频 转码 ffmpeg")), [])
+        self.assertEqual(self.names(ctx.skills("数")), [])                    # 只命中单字不算
+        self.assertEqual(len(ctx.skills("PDF xlsx Excel", k=1)["skills"]), 1)
+
+    def test_check(self):
+        self.assertEqual(ctx.check_skills(), [])
+        self.mk(self.builtin, "bad-name", "", raw="---\nname: other\n---\n")
+        self.mk(self.builtin, "nofm", "", raw="# 标题\n")
+        os.makedirs(os.path.join(self.builtin, "empty"))
+        os.makedirs(os.path.join(self.builtin, ".hidden"))
+        probs = ctx.check_skills()
+        self.assertEqual(sorted(probs), sorted([
+            ("bad-name", "frontmatter 的 name（other）和目录名不一致"),
+            ("bad-name", "frontmatter 缺少 description"),
+            ("empty", "缺少 SKILL.md"),
+            ("nofm", "SKILL.md 开头没有 frontmatter（--- name / description ---）"),
+        ]))
+
+    def test_no_dirs(self):
+        os.environ["CTX_SKILLS_DIR"] = os.path.join(self.base, "missing")
+        self.assertEqual(ctx.skills()["skills"], [])
+        self.assertEqual(ctx.check_skills(), [])
+
+    def test_cli(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(ctx.main(["skills"]), 0)
+            self.assertEqual(ctx.main(["skills", "--search", "Excel 表格"]), 0)
+            self.assertEqual(ctx.main(["skills", "视频"]), 0)
+            self.assertEqual(ctx.main(["skills", "--check"]), 0)
+        out = buf.getvalue()
+        self.assertIn("内置技能 %s（只读" % self.builtin, out)
+        self.assertIn("- data-profile（内置）：快速探查", out)
+        self.assertIn("没有找到和「视频」相关的技能，共 3 个技能", out)
+        self.assertIn("技能检查通过", out)
+        self.mk(self.builtin, "bad", "", raw="x")
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(ctx.main(["skills", "--check"]), 1)
+        self.assertIn("技能 bad：SKILL.md 开头没有 frontmatter", err.getvalue())
 
 
 if __name__ == "__main__":

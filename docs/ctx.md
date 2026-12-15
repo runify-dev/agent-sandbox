@@ -65,6 +65,7 @@
 | `stats()` / `export(fmt, scope)` | `stats` / `export --scope user` | 统计 / 导出 |
 | `reset(scope, confirm)` | `reset --scope session --yes` | 清空某一级（不可恢复，必须指定级别） |
 | `journal(n, failed, execs_only, ref)` | `journal` / `journal -n 50 --failed --execs` / `journal 12` | 查看命令日志（只读），见下文 |
+| `skills(search, k, source)` / `check_skills(root)` | `skills` / `skills --search "表格 Excel xlsx"` / `skills --check` | 列出或搜索技能、检查 SKILL.md，见下文 |
 
 所有命令加 `--json`（放在子命令前：`ctx --json recall ...`）输出 JSON。
 内容很长或包含引号时用标准输入：`ctx add -k fact <<'EOF' ... EOF`。
@@ -81,6 +82,7 @@
 | `CTX_USER_HOME` | `$CTX_USER_ROOT/.context` | 用户级数据目录 |
 | `CTX_USER` | 空 | 当前用户；可以由业务后端在 exec 的 `env` 里传 |
 | `CTX_JOURNAL` | `$CTX_ROOT/.journal.jsonl`；沙箱里由服务设置为 `/opt/journal/journal.jsonl` | 命令日志文件 |
+| `CTX_SKILLS_DIR` | `/opt/skills` | 内置技能目录 |
 
 ## 命令日志（journal）
 
@@ -92,6 +94,20 @@
 - `ctx journal 12`（编号或日志里的 id）：这一条的完整命令、stdout / stderr 结尾和错误
 
 命令日志是原始流水，不参与 `recall`，也不会被 `index`（以 `.` 开头的文件不建索引）。从日志里得出的结论由模型自己 `ctx add` 记下来。
+
+## 技能（skills）
+
+技能是一个目录，`SKILL.md` 开头的 frontmatter 写 `name`（和目录名一致）和 `description`，正文写步骤和注意事项。`ctx skills` 从两处读：
+
+| 来源 | 目录 | 说明 |
+|---|---|---|
+| 内置 | `$CTX_SKILLS_DIR`（`/opt/skills`） | 镜像自带，只读，源码在 `runtime/skills/` |
+| 用户 | `$CTX_USER_ROOT/skills`（`/opt/user/skills`） | 模型给这个用户沉淀的；和内置技能同名时覆盖内置的 |
+
+- `ctx skills`：列出全部，内置和用户的分开显示。`--source builtin|user` 只看一处，`builtin` 也列出被用户覆盖的内置技能
+- `ctx skills --search "表格 Excel xlsx 分析"`（也可以不写 `--search`）：任意一个词命中就算，按 BM25 打分，名字 ×3、描述 ×2、正文 ×1，只命中单个汉字不算，返回最相关的 `-k` 个（默认 5）。不做语义理解：由模型把用户的问题改写成多个关键词（同义词、中英文、文件格式），提示词里有要求
+- 每次现读 `SKILL.md`，不建索引，增删技能马上生效
+- `ctx skills --check [目录]`：严格检查（默认内置目录），缺 `SKILL.md`、缺 frontmatter / `name` / `description`、`name` 和目录名不一致、目录名不是小写短横线，都报出来并返回 1。构建镜像时对 `/opt/skills` 运行。列出和搜索时不严格，用户技能有问题也照样列出，并附上问题
 
 ## 测试
 

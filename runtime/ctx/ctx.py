@@ -1153,6 +1153,225 @@ def reset(scope="session", confirm=False):
 
 
 # ---------------------------------------------------------------------------
+# 技能
+# ---------------------------------------------------------------------------
+# 技能是一个目录，里面的 SKILL.md 开头有 frontmatter（name、description），正文写怎么用。两个来源：
+#   内置  $CTX_SKILLS_DIR（默认 /opt/skills）    镜像自带，只读
+#   用户  $CTX_USER_ROOT/skills（/opt/user/skills）  模型给这个用户沉淀的，同名时覆盖内置
+# 每次现读 SKILL.md，不建索引：技能只有几十个，读一遍很快，而且永远和文件一致。
+
+SKILL_FILE = "SKILL.md"
+SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+SKILL_DESC_MAX = 400
+SKILL_REL_CUTOFF = 0.25   # 低于最高分这个比例的搜索结果丢弃
+
+
+def _builtin_skills_dir():
+    return os.path.abspath(os.environ.get("CTX_SKILLS_DIR") or "/opt/skills")
+
+
+def _user_skills_dir():
+    r = _user_root()
+    return os.path.join(r, "skills") if r else None
+
+
+def parse_skill_md(text):
+    """解析 SKILL.md：返回 (frontmatter 字典, 正文)。没有 frontmatter 时字典为空。
+
+    只支持简单的 key: value，值可以加引号；缩进的续行拼接到上一个 key 的值后面（YAML 的折叠写法）。
+    """
+    lines = (text or "").lstrip("﻿").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text or ""
+    meta, key = {}, None
+    for i in range(1, len(lines)):
+        line = lines[i]
+        if line.strip() == "---":
+            return meta, "\n".join(lines[i + 1:])
+        m = re.match(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$", line)
+        if m and not line[:1].isspace():
+            key, val = m.group(1).lower(), m.group(2).strip()
+            if val in (">", "|", ">-", "|-"):
+                val = ""
+            meta[key] = val
+        elif key and line.strip():
+            meta[key] = (meta[key] + " " + line.strip()).strip()
+    return {}, text  # 没有结束的 ---，当作没有 frontmatter
+
+
+def _unquote(v):
+    v = (v or "").strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v.strip()
+
+
+def _read_skill(d, source):
+    name = os.path.basename(d.rstrip("/"))
+    info = {"name": name, "description": "", "source": source, "dir": d,
+            "skill_md": os.path.join(d, SKILL_FILE), "problems": [], "body": ""}
+    try:
+        with open(info["skill_md"], "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(256 * 1024)
+    except OSError:
+        info["problems"].append("缺少 %s" % SKILL_FILE)
+        return info
+    meta, body = parse_skill_md(text)
+    info["body"] = body
+    declared = _unquote(meta.get("name"))
+    desc = _unquote(meta.get("description"))
+    if not meta:
+        info["problems"].append("%s 开头没有 frontmatter（--- name / description ---）" % SKILL_FILE)
+    else:
+        if not declared:
+            info["problems"].append("frontmatter 缺少 name")
+        elif declared != name:
+            info["problems"].append("frontmatter 的 name（%s）和目录名不一致" % declared)
+        if not desc:
+            info["problems"].append("frontmatter 缺少 description")
+    if not SKILL_NAME_RE.match(name):
+        info["problems"].append("目录名要用小写字母、数字和短横线")
+    info["description"] = desc if len(desc) <= SKILL_DESC_MAX else desc[:SKILL_DESC_MAX - 1] + "…"
+    return info
+
+
+def _scan_skills(root, source):
+    if not root or not os.path.isdir(root):
+        return []
+    out = []
+    for n in sorted(os.listdir(root)):
+        d = os.path.join(root, n)
+        if n.startswith(".") or n in SKIP_DIRS or not os.path.isdir(d):
+            continue
+        out.append(_read_skill(d, source))
+    return out
+
+
+def _all_skills(source="all"):
+    """内置和用户技能合在一起；同名时用户的覆盖内置的（标 overrides）。
+    source=builtin / user 时只返回这一个来源的全部技能（builtin 包括被用户覆盖的）。"""
+    builtin = _scan_skills(_builtin_skills_dir(), "builtin")
+    user = _scan_skills(_user_skills_dir(), "user")
+    builtin_names = {s["name"] for s in builtin}
+    for s in user:
+        s["overrides"] = s["name"] in builtin_names
+    if source == "builtin":
+        return builtin
+    if source == "user":
+        return user
+    user_names = {s["name"] for s in user}
+    return [s for s in builtin if s["name"] not in user_names] + user
+
+
+def _skill_tf(s):
+    """名字和描述比正文重要：名字 ×3、描述 ×2、正文 ×1。"""
+    tf = Counter()
+    for text, w in ((s["name"] + " " + s["name"].replace("-", " "), 3.0), (s["description"], 2.0),
+                    (s["body"], 1.0)):
+        for tok, v in term_freq(text).items():
+            tf[tok] += v * w
+    return tf
+
+
+def skills(search=None, k=5, source="all"):
+    """
+    列出或搜索技能（内置 /opt/skills + 用户 /opt/user/skills）。
+
+    search  关键词，空格分隔，越多越好（同义词、中英文都写上，如"表格 Excel xlsx 分析 结构"）。
+            任意一个词命中就算，按 BM25 打分（名字、描述权重高于正文），返回最相关的 k 个。
+            不传时列出全部技能。
+    source  all（默认）| builtin | user
+
+    返回 {"skills": [{name, description, source, dir, skill_md, overrides, problems, score?, matched?}],
+          "builtin_dir", "user_dir", "total"}
+    """
+    items = _all_skills(source)
+    total = len(items)
+    if search and search.strip():
+        qtf = term_freq(search)
+        tfs = [_skill_tf(s) for s in items]
+        n = len(items)
+        avgdl = sum(sum(tf.values()) for tf in tfs) / max(1, n)
+        k1, b = 1.2, 0.75
+        ranked = []
+        for s, tf in zip(items, tfs):
+            dl = sum(tf.values())
+            bm, matched = 0.0, []
+            for t, qw in qtf.items():
+                f = tf.get(t)
+                if not f:
+                    continue
+                df = sum(1 for o in tfs if t in o)
+                idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+                bm += idf * min(qw, 2.0) * f * (k1 + 1) / (f + k1 * (1 - b + b * dl / max(avgdl, 1e-9)))
+                matched.append(t)
+            # 只命中单个汉字（"表""数"）不算相关，至少要命中一个词或中文二元组
+            if not any(not (len(t) == 1 and _CJK_RE.match(t)) for t in matched):
+                continue
+            ranked.append((bm, s, matched))
+        ranked.sort(key=lambda x: -x[0])
+        if ranked:
+            best = ranked[0][0] or 1.0
+            ranked = [x for x in ranked if x[0] >= best * SKILL_REL_CUTOFF][:max(1, k)]
+        out = []
+        for bm, s, matched in ranked:
+            s = dict(s, score=round(bm / (ranked[0][0] or 1.0), 3),
+                     matched=sorted({t for t in matched if not (len(t) == 1 and _CJK_RE.match(t))})[:8])
+            out.append(s)
+        items = out
+    for s in items:
+        s.pop("body", None)
+        s.setdefault("overrides", False)
+    return {"query": search or None, "skills": items, "total": total,
+            "builtin_dir": _builtin_skills_dir(), "user_dir": _user_skills_dir()}
+
+
+def check_skills(root=None):
+    """严格检查一个技能目录（默认内置目录），返回 [(技能名, 问题)]。构建镜像时用。"""
+    return [(s["name"], p) for s in _scan_skills(root or _builtin_skills_dir(), "builtin") for p in s["problems"]]
+
+
+_SKILL_SOURCE = {"builtin": "内置", "user": "用户"}
+
+
+def _fmt_skill(s, show_score=False):
+    head = "- %s" % s["name"]
+    tags = []
+    if show_score:
+        tags.append(_SKILL_SOURCE[s["source"]])
+    if s.get("overrides"):
+        tags.append("覆盖了同名内置技能")
+    if tags:
+        head += "（%s）" % "，".join(tags)
+    head += "：" + (s["description"] or "（没有描述）")
+    lines = [head, "  " + s["skill_md"]]
+    if s.get("problems"):
+        lines.append("  ⚠ " + "；".join(s["problems"]))
+    return "\n".join(lines)
+
+
+def _skills_text(res):
+    if res["query"]:
+        if not res["skills"]:
+            return ("（没有找到和「%s」相关的技能，共 %d 个技能。可以换几个同义词再搜，或 ctx skills 看全部）"
+                    % (res["query"], res["total"]))
+        return "\n".join(["和「%s」相关的技能（先读 SKILL.md 再按步骤做）：" % res["query"]] +
+                         [_fmt_skill(s, show_score=True) for s in res["skills"]])
+    if not res["skills"]:
+        return "（还没有技能）"
+    out = []
+    builtin = [s for s in res["skills"] if s["source"] == "builtin"]
+    user = [s for s in res["skills"] if s["source"] == "user"]
+    if builtin:
+        out.append("内置技能 %s（只读，要定制先复制到用户技能目录）：" % res["builtin_dir"])
+        out += [_fmt_skill(s) for s in builtin]
+    if user:
+        out.append("用户技能 %s：" % res["user_dir"])
+        out += [_fmt_skill(s) for s in user]
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
 # 命令行
 # ---------------------------------------------------------------------------
 
@@ -1454,6 +1673,15 @@ def main(argv=None):
 
     sub.add_parser("kinds", help="列出可用的类型")
 
+    sk = sub.add_parser("skills", help="列出或搜索技能（内置 /opt/skills + 用户 /opt/user/skills）")
+    sk.add_argument("query", nargs="?", default=None, help="同 --search")
+    sk.add_argument("-s", "--search", default=None,
+                    help="关键词，空格分隔，同义词和中英文都写上（如 \"表格 Excel xlsx 分析\"）；不传时列出全部")
+    sk.add_argument("-k", type=int, default=5, help="搜索时最多返回几个，默认 5")
+    sk.add_argument("--source", default="all", choices=["all", "builtin", "user"])
+    sk.add_argument("--check", nargs="?", const="", default=None, metavar="DIR",
+                    help="严格检查技能目录（默认内置目录）的 SKILL.md，有问题时退出码为 1；构建镜像时用")
+
     jn = sub.add_parser("journal", help="查看命令日志（沙箱自动记录的每条命令和文件操作，只读）")
     jn.add_argument("ref", nargs="?", default=None, help="编号（如 12）或 id：看这一条的完整命令和输出")
     jn.add_argument("-n", "--tail", type=int, default=20, help="显示最近几条，默认 20；0 表示全部")
@@ -1534,6 +1762,18 @@ def main(argv=None):
                 shown = res["items"]
                 text = "命令日志 %s：共 %d 条，显示 %d 条\n" % (res["path"], res["total"], len(shown)) + \
                        ("\n".join(_fmt_journal_line(it) for it in shown) or "（没有符合条件的记录）")
+        elif args.cmd == "skills":
+            if args.check is not None:
+                probs = check_skills(args.check or None)
+                res = {"problems": [{"skill": a, "problem": b} for a, b in probs]}
+                if not args.json:
+                    print("\n".join("技能 %s：%s" % x for x in probs) or "技能检查通过",
+                          file=sys.stderr if probs else sys.stdout)
+                    return 1 if probs else 0
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 1 if probs else 0
+            res = skills(search=args.search or args.query, k=args.k, source=args.source)
+            text = _skills_text(res)
         elif args.cmd == "kinds":
             res = KINDS
             text = "\n".join("%-11s %s" % kv for kv in KINDS.items())

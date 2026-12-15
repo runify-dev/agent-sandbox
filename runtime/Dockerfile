@@ -89,13 +89,15 @@ RUN install -m 644 /tmp/ctx.py "$(python3 -c 'import sysconfig; print(sysconfig.
     && ctx --help >/dev/null
 
 # 内置技能（runtime/skills/<技能名>/，格式和用户技能相同）：放在 /opt/skills，只读。
+# 模型用 ctx skills 列出和搜索技能，靠的是每个 SKILL.md 的 frontmatter（name、description），
+# 所以先用 ctx skills --check 严格检查：缺 SKILL.md、缺 name / description、name 和目录名不一致都构建失败。
 # 有 run.sh 的技能装成同名命令放进 /usr/local/bin：在 PATH 的前面，/opt/user/bin 里的同名文件覆盖不了；
 # 和已有命令同名时构建失败。新增技能只要在 runtime/skills 下建目录，不用改这里
 COPY skills/ /opt/skills/
 RUN set -e; chmod -R a+rX,go-w /opt/skills; \
+    ctx skills --check /opt/skills; \
     for d in /opt/skills/*/; do \
         n=$(basename "$d"); \
-        [ -f "$d/SKILL.md" ] || { echo "技能 $n 缺少 SKILL.md" >&2; exit 1; }; \
         if [ -f "$d/run.sh" ]; then \
             if command -v "$n" >/dev/null; then echo "技能 $n 和已有命令 $(command -v "$n") 同名" >&2; exit 1; fi; \
             chmod 755 "$d/run.sh"; \
