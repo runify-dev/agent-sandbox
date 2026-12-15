@@ -1,13 +1,28 @@
 #!/bin/sh
 # manim-skill 技能的测试（agent-sandbox 加的，不是上游文件）：构建镜像时用沙箱用户运行，失败则构建失败。
-# 按 SKILL.md 的流程走一遍：写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查 → 渲染
-# → 拼接 → 合并字幕 → 加字幕轨 / 烧进画面
+# 按 SKILL.md 的流程走一遍：离线配音 → 写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查
+# → 渲染 → 拼接 → 合并字幕 → 合入配音和字幕轨 / 烧进画面
 set -eu
 T=/opt/skills/manim-skill/tools
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 cd "$t"
 fail() { echo "manim-skill 测试失败：$1" >&2; tail -30 "$t/log" >&2 2>/dev/null || true; exit 1; }
+
+cat > narration.txt <<'TXT'
+subtitles:
+- 用定义一步步化简。
+- 切线斜率等于 2x。
+TXT
+python3 "$T/tts-generate.py" --narration narration.txt > log 2>&1 || fail "tts-generate.py 配音"
+python3 - <<'PY' || fail "timestamps.json 不对：$(cat timestamps.json)"
+import json
+d = json.load(open("timestamps.json"))
+assert [e["text"] for e in d["subtitles"]] == ["用定义一步步化简。", "切线斜率等于 2x。"]
+assert all(1.0 < e["duration_s"] < 5 for e in d["subtitles"]), d
+PY
+python3 "$T/tts-generate.py" --narration narration.txt > log 2>&1 && grep -q "2 cached, 0 generated" log || fail "配音缓存没有生效"
+python3 "$T/tts-generate.py" --list-voices | grep -q "zm_010" || fail "--list-voices"
 
 cat > script.py <<'PY'
 from manim import *
@@ -48,12 +63,13 @@ python3 "$T/merge-subtitles.py" concat.txt -o video.srt > log 2>&1 || fail "merg
 grep -q "切线斜率等于 2x" video.srt || fail "合并后的字幕缺少第二个场景"
 grep -q "00:00:02,000 --> 00:00:04,000" video.srt || fail "第二个场景的字幕没有按场景时长后移：$(cat video.srt)"
 
-ffmpeg -loglevel error -y -i video_silent.mp4 -i video.srt -map 0 -map 1 -c copy -c:s mov_text \
-    -metadata:s:s:0 language=chi -movflags +faststart video.mp4 > log 2>&1 || fail "加字幕轨"
-[ "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 video.mp4 | sort | tr '\n' ' ')" = "subtitle video " ] \
-    || fail "video.mp4 应该有一条视频轨和一条字幕轨"
-ffmpeg -loglevel error -y -i video_silent.mp4 \
+ffmpeg -loglevel error -y -i video_silent.mp4 -i voiceover.mp3 -i video.srt \
+    -map 0:v:0 -map 1:a:0 -map 2:s:0 -c:v copy -c:a aac -c:s mov_text -metadata:s:s:0 language=chi \
+    -movflags +faststart video.mp4 > log 2>&1 || fail "合入配音和字幕轨"
+[ "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 video.mp4 | sort | tr '\n' ' ')" = "audio subtitle video " ] \
+    || fail "video.mp4 应该有视频、配音、字幕各一条轨"
+ffmpeg -loglevel error -y -i video_silent.mp4 -i voiceover.mp3 -map 0:v:0 -map 1:a:0 \
     -vf "subtitles=video.srt:force_style='FontName=WenQuanYi Micro Hei,FontSize=18,Outline=1'" \
-    -c:v libx264 -crf 23 burned.mp4 > log 2>&1 || fail "把字幕烧进画面"
+    -c:v libx264 -crf 23 -c:a aac burned.mp4 > log 2>&1 || fail "把字幕烧进画面"
 
 echo "manim-skill ok"

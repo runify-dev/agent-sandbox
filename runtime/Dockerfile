@@ -118,6 +118,20 @@ RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} --find-links /tmp/m
     && rm -rf /tmp/manim-wheels \
     && manim --version
 
+# 离线配音（manim-skill 的 tools/tts-generate.py 用）：sherpa-onnx 运行 Kokoro v1.1-zh 全精度模型，
+# 100 个中文音色、能读中英混排，不依赖 PyTorch，运行时不联网。sherpa-onnx 自带 onnxruntime，有 x86_64 和 arm64 的 wheel
+RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} "sherpa-onnx==1.12.*" \
+    && python3 -c "import sherpa_onnx"
+
+# 模型来自 Hugging Face 的 csukuangfj/kokoro-multi-lang-v1_1（sherpa-onnx 官方打包，Apache 2.0），约 430MB。
+# 固定在一个 commit，按 models/kokoro-multi-lang-v1_1.sha256 逐个文件校验，任何一个不一致构建就失败。
+# 访问 Hugging Face 慢时，可以用 --build-arg KOKORO_BASE_URL=... 换成目录结构相同的镜像站或本地 HTTP 服务（校验照样进行）
+ARG KOKORO_BASE_URL=https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1/resolve/423bfb9ccd6a66115a76602a9630ffea265ae176
+COPY models/ /tmp/models/
+RUN python3 /tmp/models/fetch-model.py /tmp/models/kokoro-multi-lang-v1_1.sha256 "$KOKORO_BASE_URL" /opt/models/kokoro-multi-lang-v1_1 \
+    && chmod -R a+rX /opt/models \
+    && rm -rf /tmp/models
+
 # matplotlib 默认字体不支持中文，图表里的中文会显示成方块
 RUN printf 'font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
 ENV MATPLOTLIBRC=/etc/matplotlibrc

@@ -17,7 +17,7 @@
 - chatA 的容器里根本没有挂载 chatB 的目录，对话之间真正隔离；`/opt/user` 所有对话共享
 - 不传 session 时，`/opt/workspace` 和 `/opt/user` 都是 scope 的长期空间
 - 第一次调用时创建容器，之后的调用通过 `exec` 复用；空闲超过 `SANDBOX_IDLE_TTL`（默认 10 分钟）自动销毁容器，**数据保留**
-- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
+- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、离线中文配音（sherpa-onnx + Kokoro 模型）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
 
 建议在给模型的工具说明里写明：当前对话的工作目录是 `/opt/workspace`，生成的文件都放在这里；`/opt/user` 是用户的长期空间，只有用户明确要求时才使用。scope 和 session 由业务方根据当前会话填写，不要让模型传。
 
@@ -591,7 +591,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [slack-gif-creator](runtime/skills/slack-gif-creator/SKILL.md) | 做 GIF 动图、表情包：缓动动画、渐变背景、颜色和大小优化、校验 | pillow、imageio、numpy |
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
-| [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），输出 MP4；暂不支持配音 | manim、LaTeX、ffmpeg |
+| [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），离线中文配音（100 个音色），输出 MP4 | manim、LaTeX、ffmpeg、sherpa-onnx + Kokoro 模型 |
 | [svg-creation](runtime/skills/svg-creation/SKILL.md) | 用代码画 SVG 图标、插画、示意图和 SVG 动画；`svgkit.py` 检查安全性并渲染成 PNG 预览，逐帧 SVG 合成 GIF | rsvg-convert（librsvg2-bin）、defusedxml、pillow |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次
@@ -601,6 +601,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
   `docker run --rm -v "$PWD/runtime/skills/xlsx:/opt/skills/xlsx:ro" agent-sandbox-runtime:latest sh /opt/skills/xlsx/test.sh`
 - 新增技能：在 `runtime/skills/` 下建目录，放 `SKILL.md`（frontmatter 里写 `name` 和 `description`，`name` 和目录名一致；搜索主要靠 description，用户可能的说法都写进去，用中文写）、脚本、可选的 `run.sh` 和 `test.sh`。SKILL.md 里的脚本路径写 `/opt/skills/<技能名>/…` 的绝对路径。依赖要预装在镜像里（`requirements.txt`、Dockerfile 里的 npm 包），模型不能安装。构建时 `ctx skills --check` 检查 SKILL.md 的格式，不合格则构建失败
 - 构建时可以用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com` 指定 npm 镜像源，和 `APT_MIRROR`、`PIP_INDEX_URL` 一样
+- 配音模型（约 430MB）构建时从 Hugging Face 下载，固定版本，按 `runtime/models/kokoro-multi-lang-v1_1.sha256` 逐个文件校验。访问 Hugging Face 慢时，用 `--build-arg KOKORO_BASE_URL=<地址>` 换成目录结构相同的镜像站或本地 HTTP 服务，校验照样进行
 
 ## 安全说明
 

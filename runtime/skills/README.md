@@ -36,7 +36,9 @@
 - `canvas-design/SKILL.md`：字体目录改成绝对路径；"需要什么字体就下载"改成只用已有字体；补充说明里写了可用的绘图库、中文字体（canvas-fonts 里都是西文字体，各自带 OFL 许可证）和检查方法
 - `theme-factory/SKILL.md`：`theme-showcase.pdf`、`themes/` 改成绝对路径；补充说明里写了怎么把示例 PDF 发给用户、主题名中文对照、中文字体替换和怎么套到 pptx / docx 上
 - `svg-creation/SKILL.md`：删去了调用原仓库其他技能和写原项目日志的步骤；位图转矢量改成说明沙箱里没有 vtracer / Potrace；交付改成保存到 `output/` 并上传；补充说明里写了"画完必须渲染查看"、中文字体、动画只能在浏览器里看、逐帧合成 GIF，以及 references 里提到但沙箱没有的工具。`references/github-safe-smil.md` 的 DNA 示例用了 `xlink:href` 却没声明 `xmlns:xlink`，严格的 XML 解析会失败，补上了声明；`references/` 其余内容没改。新增 `scripts/svgkit.py`：检查 XML、`viewBox`、脚本 / 事件 / 外部链接、重复 id、中文字体，用 rsvg-convert 渲染 PNG，逐帧合成 GIF
-- `manim-skill/SKILL.md`：配音（Kokoro TTS，依赖 PyTorch 且运行时要联网下载模型）在沙箱不可用，相关步骤标成跳过，改成只有字幕的流程；会话目录改到 `output/`；中文改用 `Text` + 文泉驿（LaTeX 没装中文支持）；网页预览器改成抽帧检查；补充说明里写了分辨率、字幕节奏和交付方式。只带了上游的 `tools/lint-subtitles.py`（未改），没带 `tts-generate.py`、`video_viewer.py`；新增 `tools/merge-subtitles.py`：按场景时长合并各场景的 .srt
+- `manim-skill/SKILL.md`：配音改用镜像里预装的离线 Kokoro 中文模型，默认中文女声，旁白按中文口语写（公式写成读法）；会话目录改到 `output/`；中文改用 `Text` + 文泉驿（LaTeX 没装中文支持）；Phase 5 同时合入配音和字幕（字幕轨或烧进画面）；网页预览器改成抽帧检查；补充说明里写了分辨率、配音、字幕节奏和交付方式
+- `manim-skill/tools/`：`lint-subtitles.py` 未改；`tts-generate.py` 的命令行和输出格式不变，合成后端从 kokoro 包（依赖 PyTorch、运行时联网下载模型）换成 sherpa-onnx + 预装模型，加了 `--speed`、`--pause`、`--list-voices`；没带 `video_viewer.py`；新增 `merge-subtitles.py`：按场景时长合并各场景的 .srt
+- 配音模型：Kokoro v1.1-zh（[hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache 2.0）的 sherpa-onnx 打包版 [csukuangfj/kokoro-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1)，固定在 commit `423bfb9`，构建时下载到 `/opt/models/kokoro-multi-lang-v1_1`，文件清单和 SHA256 在 `runtime/models/kokoro-multi-lang-v1_1.sha256`（升级模型时重新生成）
 - `pdf/FORMS.md`、`pdf/REFERENCE.md`：脚本路径改成绝对路径；pdf-lib 的 ESM `import` 改成 `require`
 - 新增 `test.sh`（每个技能一个）：构建镜像时用沙箱用户跑一遍主流程，失败则构建失败
 

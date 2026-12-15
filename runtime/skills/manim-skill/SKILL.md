@@ -4,9 +4,10 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 ---
 <!--
 本文件改编自 Yusuke710/manim-skill（https://github.com/Yusuke710/manim-skill/tree/a0048d9e265499038f34a9aa58ff16d306b5034c/skills/manim-skill），MIT License，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；配音（Kokoro TTS）在本沙箱不可用，相关步骤标成跳过，改成"只有字幕"的流程；
-会话目录改到 output/；文字用 Text + 文泉驿（中文不能进 LaTeX）；Phase 4 加了合并字幕、Phase 6 的网页预览器改成抽帧检查；
-工具只带了 lint-subtitles.py（未改），新增 merge-subtitles.py；末尾加了"agent-sandbox 补充说明"。上游的 tts-generate.py、video_viewer.py 没有带过来。
+agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
+旁白按中文口语写；会话目录改到 output/；文字用 Text + 文泉驿（中文不能进 LaTeX）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
+Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py；
+末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
 
 You are a Manim animation expert. Create production-grade animations with Manim Community Edition (manimce).
@@ -22,6 +23,10 @@ You are a Manim animation expert. Create production-grade animations with Manim 
 
 ```
 SESSION_DIR = /opt/workspace/output/<project-slug>/
+├── narration.txt    # spoken lines only (when narrated)
+├── voiceover.mp3    # concatenated TTS audio
+├── timestamps.json  # per-subtitle timing
+├── .tts-cache/      # per-line TTS cache
 ├── script.py        # Manim code
 ├── concat.txt       # ffmpeg scene list
 ├── video.srt        # merged subtitles (agent-sandbox)
@@ -41,13 +46,13 @@ cd "$SESSION_DIR"
 
 (agent-sandbox: every `run_command` starts in `/opt/workspace` again — begin each later command with `cd output/<project-slug> && ...`.)
 
-**Voiceover is not available in this sandbox** (agent-sandbox: the Kokoro TTS model is not installed and cannot be downloaded). Make **subtitled, silent** videos: skip Phase 1, Phase 2 and Phase 5, but keep `add_subcaption()` — the subtitles carry the narration. If the user asks for a voiceover, say it is not supported here; if they provide an audio file, mux it in Phase 5 and time the subtitles to it.
+**Voiceover is on by default** (agent-sandbox: an offline Chinese voice model is preinstalled — no network needed). Skip narration, TTS and muxing only if the user asks for a silent video or no voiceover; keep `add_subcaption()` either way, so the video always has subtitles.
 
-## Workflow: Code → Render → Subtitles → View (agent-sandbox: Narration, TTS and Mux are skipped)
+## Workflow: Narration → TTS → Code → Render → Mux → Check
 
-### Phase 1: Narration (skipped in this sandbox)
+### Phase 1: Narration
 
-When voiceover is enabled, write only the spoken lines in `narration.txt`, using the exact format below. Each entry becomes one TTS clip. Kokoro speaks ≈2.5 words/second — size the lines to the target video length. For silent videos, start with Code.
+When voiceover is enabled, write only the spoken lines in `narration.txt`, using the exact format below. Each entry becomes one TTS clip **and the subtitle shown on screen**. (agent-sandbox: the Chinese voices speak ≈4.5 characters/second — a 3-minute video is about 800 characters. Keep each line under ~25 characters. **Write formulas the way they are read aloud**: `a 加 b 的平方`, `x 的平方`, `k 等于 2x` — never LaTeX or symbols like `^`, `²`, `√`, `∫`, which are read wrongly or skipped.) For silent videos, start with Code.
 
 ```
 subtitles:
@@ -56,13 +61,13 @@ subtitles:
 - Each entry becomes one TTS clip.
 ```
 
-### Phase 2: TTS (skipped in this sandbox)
+### Phase 2: TTS
 
 ```
 python "<TOOLS_DIR>/tts-generate.py" --narration narration.txt
 ```
 
-Local Kokoro voice `af_heart` by default; `--voice <name>` (e.g. `am_adam`, `bf_emma`) for another. Unchanged lines are served from `.tts-cache/`.
+(agent-sandbox) Offline Kokoro v1.1-zh, Chinese female voice `zf_001` by default; `--voice zm_010` for a male voice, `--list-voices` for all 100 Chinese voices. `--speed 0.9` speaks slower, `--pause 0.5` leaves longer gaps between lines. Synthesis takes roughly 0.3–0.5× the audio length (a 3-minute narration ≈ 1–2 minutes), so for long videos run it in batches of scenes if a command might time out. Unchanged lines are served from `.tts-cache/`.
 
 Produces `voiceover.mp3` and `timestamps.json`. The run prints how many clips it found — confirm it matches your narration line count (a mismatch means the block didn't parse; fix the format in `narration.txt`). **Read `timestamps.json` before writing code** — each `duration_s` is the exact time budget for that subtitle's segment.
 
@@ -76,7 +81,7 @@ Write `script.py`:
    - `9:16` → 480×854, frame 9×16, 15 fps
    - `1:1` → 480×480, frame 8×8, 15 fps
    Keep the pixel and frame aspect ratios matched.
-3. (agent-sandbox: with no TTS, write the subtitle lines yourself and give each a reading time of about **4 Chinese characters per second**, at least 2 s.) **Each narration line becomes exactly one `self.add_subcaption(text, duration=duration_s)` call — same text, same order** (a scene may hold several consecutive segments). Never burn subtitles in as text mobjects: `add_subcaption()` emits the per-scene `.srt` files the viewer uses; the linter simulates the calls in `script.py`. Inline each `duration_s` from `timestamps.json` as a literal, set explicit `run_time=` on every `play()`, keep total scheduled time (including `wait()` and `move_camera()`) within the budget, and end each segment with `self.wait(max(0, dur - used))`.
+3. **Each narration line becomes exactly one `self.add_subcaption(text, duration=duration_s)` call — same text, same order** (a scene may hold several consecutive segments). Never burn subtitles in as text mobjects: `add_subcaption()` emits the per-scene `.srt` files the viewer uses; the linter simulates the calls in `script.py`. (agent-sandbox: for a silent video there is no `timestamps.json` — give each line about 4 characters per second, at least 2 s.) Inline each `duration_s` from `timestamps.json` as a literal, set explicit `run_time=` on every `play()`, keep total scheduled time (including `wait()` and `move_camera()`) within the budget, and end each segment with `self.wait(max(0, dur - used))`.
 4. **`MathTex(...)` for formulas. For prose use `Text(..., font="WenQuanYi Micro Hei")`** (agent-sandbox: upstream prefers `Tex` for prose, but LaTeX here has no CJK support — Chinese inside `Tex` / `MathTex` fails to compile. Keep Chinese in `Text`, formulas in `MathTex`, and place them side by side.)
 
 ```python
@@ -95,7 +100,7 @@ class Scene1_Introduction(Scene):
 
 ### Phase 4: Render
 
-Lint first — render only when it passes (agent-sandbox: also for subtitled silent videos). Exit code 1 means timing issues; 2 means the simulation was incomplete or invalid. Fix the cause before rendering. 
+Lint first — render only when it passes (agent-sandbox: also for silent videos). Exit code 1 means timing issues; 2 means the simulation was incomplete or invalid. Fix the cause before rendering. 
 ```
 python "<TOOLS_DIR>/lint-subtitles.py" script.py
 ```
@@ -115,29 +120,32 @@ file 'media/videos/script/480p15/Scene2_Main.mp4'
 ffmpeg -y -f concat -safe 0 -i concat.txt -c copy -movflags +faststart video_silent.mp4
 ```
 
-(agent-sandbox) Then merge the per-scene subtitles and attach them:
+(agent-sandbox) Then merge the per-scene subtitles into one file:
 
 ```
 python3 "<TOOLS_DIR>/merge-subtitles.py" concat.txt -o video.srt
-ffmpeg -y -i video_silent.mp4 -i video.srt -map 0 -map 1 -c copy -c:s mov_text -metadata:s:s:0 language=chi -movflags +faststart video.mp4
 ```
 
-This adds a subtitle track the viewer can turn on or off. Many chat apps and web players ignore subtitle tracks — when the video will be shared there, burn the subtitles into the picture instead:
+### Phase 5: Mux
+
+(agent-sandbox) Combine video, voiceover and subtitles. Default — a subtitle track the viewer can turn on or off:
 
 ```
-ffmpeg -y -i video_silent.mp4 -vf "subtitles=video.srt:force_style='FontName=WenQuanYi Micro Hei,FontSize=18,Outline=1'" -c:v libx264 -crf 20 -movflags +faststart video.mp4
-```
-
-Skip Phase 5.
-
-### Phase 5: Mux (skipped in this sandbox, unless the user provides an audio file)
-
-```
-ffmpeg -y -i video_silent.mp4 -i voiceover.mp3 \
-  -map 0:v:0 -map 1:a:0 \
-  -c:v copy -c:a aac \
+ffmpeg -y -i video_silent.mp4 -i voiceover.mp3 -i video.srt \
+  -map 0:v:0 -map 1:a:0 -map 2:s:0 \
+  -c:v copy -c:a aac -c:s mov_text -metadata:s:s:0 language=chi \
   -movflags +faststart video.mp4
 ```
+
+Many chat apps and web players ignore subtitle tracks — when the video will be shared there, burn the subtitles into the picture instead:
+
+```
+ffmpeg -y -i video_silent.mp4 -i voiceover.mp3 -map 0:v:0 -map 1:a:0 \
+  -vf "subtitles=video.srt:force_style='FontName=WenQuanYi Micro Hei,FontSize=18,Outline=1'" \
+  -c:v libx264 -crf 20 -c:a aac -movflags +faststart video.mp4
+```
+
+For a silent video, drop `-i voiceover.mp3` and its `-map` / `-c:a` options.
 
 Verify `video.mp4` with `ffprobe`, inspect representative frames for readability and layout, and check rendered audio/video sync when narrated. The linter is a simulation, not a substitute for these checks.
 
@@ -151,16 +159,17 @@ mkdir -p frames && for t in 1 5 10 15; do ffmpeg -loglevel error -y -ss $t -i vi
 
 Then call `upload` for `video.mp4` (and `script.py` if the user may want to edit it). When feedback references a moment (e.g. "at 0:07 the label overlaps"), extract that exact frame and look at it before touching code.
 
-Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run the concat and subtitle steps.
+Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run the concat, subtitle and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
 
 ## agent-sandbox 补充说明
 
 本节是 agent-sandbox 加的，说明这个技能在本沙箱里怎么用；和上文冲突时以本节为准。
 
-- **已预装**：manim 0.22、LaTeX（texlive-latex-base / latex-extra / fonts-recommended + dvisvgm）、ffmpeg。不要安装任何东西。
+- **已预装**：manim 0.22、LaTeX（texlive-latex-base / latex-extra / fonts-recommended + dvisvgm）、ffmpeg、离线配音（sherpa-onnx + Kokoro v1.1-zh 模型，在 `/opt/models/kokoro-multi-lang-v1_1`）。不要安装任何东西，也不要尝试在线配音服务。
+- **配音**：旁白每一行同时是屏幕上的字幕，所以写成通顺的口语短句；公式、符号、单位都写成读法（`x 的平方`、`根号 2`、`每秒 3 米`）。用户嫌声音不好听，可以换音色（`--list-voices`，`zf_` 开头是女声、`zm_` 开头是男声）或调 `--speed`。
 - **中文**：中文一律用 `Text("…", font="WenQuanYi Micro Hei")`（细一点用 `WenQuanYi Micro Hei`，粗一点用 `WenQuanYi Zen Hei`）；公式用 `MathTex`。`Tex` / `MathTex` 里出现中文会编译失败。
 - **公式里要带说明文字**：拆成两个对象并排，如 `VGroup(MathTex(r"v = \frac{s}{t}"), Text("（速度 = 路程 ÷ 时间）", font=ZH, font_size=28)).arrange(RIGHT)`。
 - **分辨率**：调试用上文的 854×480 / 15fps；用户满意后，把 `config.pixel_width/height` 改成 1920×1080、`frame_rate` 改成 30 重新渲染一次作为交付版本。渲染很快（十几秒的视频几秒钟），但场景很多时分批渲染，避免单条命令超时。
 - **宽和高必须是偶数**（如 854×480、1920×1080）：H.264 编码不接受奇数尺寸，渲染会报 `Failed to encode video segment`。
-- **字幕节奏**：中文按每秒 4 个字左右估算，每条字幕 2～6 秒、不超过 20 个字；长句拆成几条。
-- **交付**：`video.mp4` 放在 `output/<project-slug>/` 下，调用 `upload` 上传。告诉用户字幕是可开关的字幕轨（或已烧进画面）。
+- **字幕节奏**：每条字幕 2～6 秒、不超过 25 个字；长句拆成几条。有配音时时长以 `timestamps.json` 为准，无配音时按每秒 4 个字估算。
+- **交付**：`video.mp4` 放在 `output/<project-slug>/` 下，调用 `upload` 上传。告诉用户用的是哪个音色、字幕是可开关的字幕轨还是已烧进画面。
