@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打离线安装包：拉取指定架构的 server + runtime 镜像，连同安装脚本打成一个 tar。
+# 打离线安装包：拉取指定架构的 server + runtime 镜像和网页搜索用的 SearXNG 镜像，连同安装脚本打成一个 tar。
 #
 #   offline/build.sh <version> <arch> [source-tag]
 #
@@ -10,6 +10,7 @@
 # 环境变量：
 #   IMAGE_PREFIX  镜像仓库前缀，默认 ghcr.io/runify-dev/（要和 install.sh 的默认前缀一致）
 #   OUT_DIR       输出目录，默认 dist
+#   SEARXNG_IMAGE SearXNG 镜像，默认取 install.sh 里的 SEARXNG_DEFAULT_IMAGE（安装时按这个名字找镜像，两边要一致）
 #
 # 输出 $OUT_DIR/agent-sandbox-offline-<version>-linux-<arch>.tar
 set -euo pipefail
@@ -43,6 +44,13 @@ for name in agent-sandbox-server agent-sandbox-runtime; do
   [ "$src" = "$dst" ] || docker tag "$src" "$dst"
   images+=("$dst")
 done
+
+# SearXNG（网页搜索）是 Docker Hub 上的第三方镜像，名字和 tag 原样打包：install.sh 按 SEARXNG_DEFAULT_IMAGE 找它
+SEARXNG="${SEARXNG_IMAGE:-$(sed -n 's/^SEARXNG_DEFAULT_IMAGE="\(.*\)"$/\1/p' "$ROOT/install.sh")}"
+[ -n "$SEARXNG" ] || die "install.sh 里找不到 SEARXNG_DEFAULT_IMAGE"
+log "拉取 $SEARXNG (linux/$ARCH)"
+docker pull -q --platform "linux/$ARCH" "$SEARXNG"
+images+=("$SEARXNG")
 
 log "导出镜像"
 RAW="$STAGE/images.tar"

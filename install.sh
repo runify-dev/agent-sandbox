@@ -199,11 +199,12 @@ if [ -f "$ENV_FILE" ]; then
   if ! grep -q '^SANDBOX_SECRET_KEY=' "$ENV_FILE"; then
     echo "SANDBOX_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$ENV_FILE"
   fi
-  # 旧版本没有网页搜索：补上 SearXNG 的密钥；没写过 COMPOSE_PROFILES 时打开搜索（离线安装不打开）
+  # 旧版本没有网页搜索：补上 SearXNG 的密钥；没写过 COMPOSE_PROFILES 时打开搜索
+  # （离线包里带了 SearXNG 镜像；镜像不在时下面会跳过它，不影响沙箱服务）
   if ! grep -q '^SEARXNG_SECRET=' "$ENV_FILE"; then
     echo "SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >>"$ENV_FILE"
   fi
-  if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE" && [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
+  if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE"; then
     printf '# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空\nCOMPOSE_PROFILES=search\n' >>"$ENV_FILE"
   fi
 else
@@ -219,8 +220,8 @@ SANDBOX_BIND=$SANDBOX_BIND
 SANDBOX_PORT=$SANDBOX_PORT
 # 白名单代理允许访问的域名，* 表示所有公网
 SANDBOX_EGRESS_ALLOWLIST=pypi.org,files.pythonhosted.org,registry.npmjs.org
-# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空；离线安装默认不打开
-COMPOSE_PROFILES=$([ -n "${AGENT_SANDBOX_SKIP_PULL:-}" ] || echo search)
+# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空（服务器完全不能上网时它搜不到结果）
+COMPOSE_PROFILES=search
 SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 EOF
 fi
@@ -243,7 +244,7 @@ if [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
     docker pull "$SEARXNG_IMAGE" || true
   fi
 fi
-# 搜索服务是可选的：镜像没拉下来（国内访问 Docker Hub 慢、离线安装）时这次先不启动它，不影响沙箱服务
+# 搜索服务是可选的：镜像没拉下来（国内访问 Docker Hub 慢、旧版离线包里没有）时这次先不启动它，不影响沙箱服务
 if search_on && ! docker image inspect "$SEARXNG_IMAGE" >/dev/null 2>&1; then
   printf '\033[1;33mWARN:\033[0m 没有 %s 镜像，网页搜索（websearch）先不启动。可以在 .env 里设 SEARXNG_IMAGE 换成能拉到的镜像地址，或者 docker load 导入后重新执行本脚本\n' "$SEARXNG_IMAGE" >&2
   export COMPOSE_PROFILES=

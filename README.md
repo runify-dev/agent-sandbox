@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/runify-dev/agent-sandbox/main/insta
 - 指定版本：`curl -fsSL .../install.sh | sudo VERSION=0.1.0 bash`
 - 升级：重新执行安装命令，会保留已有的 `.env`
 - 国内服务器：Docker 没装时可以用 `curl -fsSL .../install.sh | sudo MIRROR=aliyun bash` 从阿里云源安装 Docker。脚本只需要下载 `install.sh` 这一个文件；如果 `raw.githubusercontent.com` 不稳定，也可以 `git clone` 仓库后直接执行 `sudo ./install.sh`。GHCR 拉取镜像慢时，可以把镜像同步到自己的仓库并设置 `AGENT_SANDBOX_IMAGE_PREFIX`
-- 离线安装：在能联网的机器上 `docker save` 两个镜像，拷到服务器上 `docker load`，然后用 `AGENT_SANDBOX_SKIP_PULL=1` 执行 `install.sh`
+- 离线安装：在能联网的机器上 `docker save` 三个镜像（沙箱服务、运行时、网页搜索用的 SearXNG，名字见 `install.sh`），拷到服务器上 `docker load`，然后用 `AGENT_SANDBOX_SKIP_PULL=1` 执行 `install.sh`。发布页的离线包（`offline/build.sh` 打的）已经包含这三个镜像
 
 ## 从源码构建与启动（开发）
 
@@ -574,7 +574,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 搜到的网页要用 `webfetch` 打开，这一步走沙箱的白名单代理：网站不在白名单里会被拦下，`webfetch` 会报出原因，`exec` 的 `needs_user_action` 里也有。要让模型能读搜到的任意网页，需要放开白名单（`SANDBOX_EGRESS_ALLOWLIST=*`），或者用 `SANDBOX_EGRESS_APPROVABLE` 让用户逐个批准。注意 `webfetch` 用浏览器打开网页，网页附带的统计、广告脚本（常在别的域名上）被拦时也会进 `needs_user_action`，即使正文已经读到；白名单收得很紧时，业务后端不要把这些域名都弹给用户批准
 - 国内服务器上 Google、DuckDuckGo 等多半连不上，SearXNG 会在超时（`request_timeout`，默认 4 秒）后跳过它们，结果来自 bing、百度、搜狗、360；确定连不上的可以从 `settings.yml` 的 `keep_only` 里删掉，搜索会快一些
 - 搜索引擎会限流：短时间内搜太多次，某个引擎可能暂时没有结果（SearXNG 会暂停它一段时间），其他引擎不受影响
-- 生产环境由 `install.sh` 安装：`.env` 里 `COMPOSE_PROFILES=search` 时启动（离线安装默认不启动），配置在 `/opt/agent-sandbox/searxng/settings.yml`。Docker Hub 拉取慢时在 `.env` 里设 `SEARXNG_IMAGE` 换成镜像站地址
+- 生产环境由 `install.sh` 安装：`.env` 里 `COMPOSE_PROFILES=search` 时启动（默认打开），配置在 `/opt/agent-sandbox/searxng/settings.yml`。SearXNG 镜像不在本机时（Docker Hub 拉不下来）跳过它，沙箱服务照常启动。Docker Hub 拉取慢时用离线包（里面带了 SearXNG 镜像），或者在 `.env` 里设 `SEARXNG_IMAGE` 换成镜像站地址。服务器完全不能上网时 SearXNG 搜不到结果，可以把 `COMPOSE_PROFILES` 改成空
 
 `pip install` 会自动装到用户长期空间的 `/opt/user/.local`（根文件系统只读），这个 scope 下所有对话都能用。镜像里已预装常用的包，见 [runtime/requirements.txt](runtime/requirements.txt)。
 
