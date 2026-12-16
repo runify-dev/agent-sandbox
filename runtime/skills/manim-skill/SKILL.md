@@ -6,7 +6,7 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 本文件改编自 Yusuke710/manim-skill（https://github.com/Yusuke710/manim-skill/tree/a0048d9e265499038f34a9aa58ff16d306b5034c/skills/manim-skill），MIT License，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
 旁白按中文口语写；会话目录改到 output/；文字用 Text + 文泉驿（中文不能进 LaTeX）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
-Phase 2 补充了 timestamps.json 的结构；Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py；
+Phase 2 补充了 timestamps.json 的结构；Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py；
 末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
 
@@ -161,7 +161,15 @@ Verify `video.mp4` with `ffprobe`, inspect representative frames for readability
 
 ### Phase 6: Check & Deliver (agent-sandbox: replaces upstream's browser viewer)
 
-Extract representative frames and look at them — check text overlap, clipping, formula size, colors:
+First check every scene for content running off the frame. Do this before burning in subtitles: the check reads the scene files listed in `concat.txt`, which have none.
+
+```
+python3 "<TOOLS_DIR>/check-frames.py" concat.txt
+```
+
+It samples 2 frames per second and compares each pixel with that frame's background color, so it works for any text or background color. Exit code 1 means something is cut off by the frame edge. Each `FAIL` line names the scene, the time within that scene, the edge, and where along the edge the content is, in manim coordinates (e.g. `FAIL  Scene3_Solve  1.5–2.5s  左边缘内容出框  y 30–45 px（y≈+3.2~+3.5）`). Move or shrink that object, re-render only that scene, and run the check again until it exits 0. `WARN` means content sits within 1.5% of an edge: move it inward unless it is meant to be there. Thin lines crossing an edge (curves, grids, axes) are deliberately not reported. Do not write your own Pillow/numpy code to print frames as text art: this script replaces it. Add `--save-dir bad-frames` to keep the failing frames as PNGs for the user.
+
+The script does not detect overlapping objects. Also extract a few representative frames to check overlap, formula size and colors:
 
 ```
 mkdir -p frames && for t in 1 5 10 15; do ffmpeg -loglevel error -y -ss $t -i video.mp4 -vframes 1 frames/f$t.png; done
@@ -169,7 +177,7 @@ mkdir -p frames && for t in 1 5 10 15; do ffmpeg -loglevel error -y -ss $t -i vi
 
 Then call `upload` for `video.mp4` (and `script.py` if the user may want to edit it). When feedback references a moment (e.g. "at 0:07 the label overlaps"), extract that exact frame and look at it before touching code.
 
-Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run the concat, subtitle and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
+Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run `check-frames.py`, the concat, subtitle and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
 
 ## agent-sandbox 补充说明
 
@@ -183,4 +191,5 @@ Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-
 - **分辨率**：调试用上文的 854×480 / 15fps；用户满意后，把 `config.pixel_width/height` 改成 1920×1080、`frame_rate` 改成 30 重新渲染一次作为交付版本。渲染很快（十几秒的视频几秒钟），但场景很多时分批渲染，避免单条命令超时。
 - **宽和高必须是偶数**（如 854×480、1920×1080）：H.264 编码不接受奇数尺寸，渲染会报 `Failed to encode video segment`。
 - **字幕节奏**：每条字幕 2～6 秒、不超过 25 个字；长句拆成几条。有配音时时长以 `timestamps.json` 为准，无配音时按每秒 4 个字估算。
+- **检查出框**：渲染、拼接之后，先运行 `check-frames.py concat.txt`，退出码 0 才算排版合格。不要自己写 Pillow/numpy 代码把帧打印成字符画来"看"：阈值和区域每次都是临时定的，结果时准时不准。脚本报的是场景名、场景内的时间和 manim 坐标，按这些找到对应对象，往里移或缩小，只重渲染那个场景。
 - **交付**：`video.mp4` 放在 `output/<project-slug>/` 下，调用 `upload` 上传。告诉用户用的是哪个音色、字幕是可开关的字幕轨还是已烧进画面。

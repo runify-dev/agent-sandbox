@@ -1,7 +1,7 @@
 #!/bin/sh
 # manim-skill 技能的测试（agent-sandbox 加的，不是上游文件）：构建镜像时用沙箱用户运行，失败则构建失败。
 # 按 SKILL.md 的流程走一遍：离线配音 → 写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查
-# → 渲染 → 拼接 → 合并字幕 → 合入配音和字幕轨 / 烧进画面
+# → 渲染 → 拼接 → 出框检查 → 合并字幕 → 合入配音和字幕轨 / 烧进画面
 set -eu
 T=/opt/skills/manim-skill/tools
 t=$(mktemp -d)
@@ -58,6 +58,25 @@ manim script.py Scene1_Derive Scene2_Graph > log 2>&1 || fail "manim 渲染（�
 d=media/videos/script/240p8
 printf "file '%s'\nfile '%s'\n" "$d/Scene1_Derive.mp4" "$d/Scene2_Graph.mp4" > concat.txt
 ffmpeg -loglevel error -y -f concat -safe 0 -i concat.txt -c copy -movflags +faststart video_silent.mp4 > log 2>&1 || fail "ffmpeg 拼接"
+
+python3 "$T/check-frames.py" concat.txt > log 2>&1 || fail "check-frames.py 把正常画面（坐标轴、角落数字）报成了出框"
+cat > clipped.py <<'PY'
+from manim import *
+
+config.pixel_width = 426
+config.pixel_height = 240
+config.frame_rate = 8
+
+
+class Clipped(Scene):
+    def construct(self):
+        self.camera.background_color = WHITE
+        self.add(Text("答案", font="WenQuanYi Micro Hei", color=DARK_BLUE).move_to(RIGHT * 7))
+        self.wait(1)
+PY
+manim clipped.py Clipped > log 2>&1 || fail "manim 渲染出框场景"
+python3 "$T/check-frames.py" media/videos/clipped/240p8/Clipped.mp4 > log 2>&1 && fail "check-frames.py 没发现出框"
+grep -q "FAIL  Clipped  0.0–0.5s  右边缘内容出框" log || fail "check-frames.py 输出不对：$(cat log)"
 
 python3 "$T/merge-subtitles.py" concat.txt -o video.srt > log 2>&1 || fail "merge-subtitles.py"
 grep -q "切线斜率等于 2x" video.srt || fail "合并后的字幕缺少第二个场景"
