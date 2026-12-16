@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "who": { "what": "小兔子", "where": { "beat": "plant", "via": ["picture", "words"] } },
+  "wants": { "what": "种出一根胡萝卜", "where": { "beat": "plant", "via": ["picture", "words"] } },
+  "because": { "what": "小芽一直不长，原来是口渴了", "where": { "beat": "wait", "via": ["picture", "words"] } },
+  "becomes": { "what": "天天浇水，拔出了一根大胡萝卜", "where": { "beat": "grow", "via": ["picture", "words"] } },
+  "leave": "用心照顾，就会有收获",
+  "device": { "what": "同一块菜地，从种子到小芽到胡萝卜", "why": "镜头一直对着同一块地，变化都发生在这一小块土里" },
+  "beats": [
+    { "id": "plant", "role": "opening", "at": "plant", "change": { "from": "小兔子拿着种子站在空菜地边", "to": "种子埋进土里，小兔子拍拍土" } },
+    { "id": "wait", "role": "turn", "at": "wait", "change": { "from": "太阳升起，土里冒出一点小芽", "to": "小芽还是很小，小兔子歪着头发愁" } },
+    { "id": "grow", "role": "resolution", "at": "grow", "callback": "plant", "change": { "from": "小兔子举着水壶浇水", "to": "小兔子抱着拔出来的大胡萝卜跳起来" } }
+  ]
+}

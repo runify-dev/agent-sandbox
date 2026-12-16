@@ -1,0 +1,3 @@
+#!/bin/sh
+# flipbook 命令（装在 /usr/local/bin/flipbook）：先用 /opt/flipbook/bin 里的 ffmpeg 兼容层，再运行 npm 装的 flipbook
+PATH=/opt/flipbook/bin:$PATH exec /opt/flipbook/app/node_modules/.bin/flipbook "$@"

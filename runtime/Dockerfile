@@ -162,6 +162,38 @@ RUN python3 /tmp/models/fetch-model.py /tmp/models/kokoro-multi-lang-v1_1.sha256
     && chmod -R a+rX /opt/models \
     && rm -rf /tmp/models
 
+# flipbook（内置技能 story-video 用的逐帧动画渲染器，liustack/flipbook，MIT）：把 HTML 动画逐帧截图成 MP4，渲染前检查画面确定性、文字和故事结构。
+# - 固定 0.9.0。它锁定的 playwright-core 1.63 要另一版 Chromium（又一个约 280MB）：用 npm overrides 换成和上面 Python Playwright
+#   同版本的 playwright-core，flipbook 就直接用 /opt/ms-playwright 里那个 headless shell
+# - 缓存目录 FLIPBOOK_CACHE_DIR=/opt/flipbook：browsers 链到 /opt/ms-playwright；fonts 是 flipbook 只允许用的三套中文字体
+#   （思源宋体 Noto Serif SC、霞鹜文楷、缝合像素体，都是 OFL，约 51MB），构建时由 flipbook 自己下载并按 sha256 校验，运行时只读、不联网
+# - flipbook 0.9 用了 ffmpeg 6 才有的 ebur128=framelog=quiet，Debian 12 的 ffmpeg 5.1 不认识：/usr/local/bin/flipbook 是个启动脚本，
+#   把 /opt/flipbook/bin 里的 ffmpeg 兼容层（flipbook/ffmpeg，只改写这一个参数）放在 PATH 最前面
+# - 下载字体的同时对 flipbook/smoke/ 里的小作品跑一次 check（启动浏览器、确定性检查、文字检查），不通过则构建失败
+# - 访问 GitHub 慢时用 --build-arg FLIPBOOK_FONT_BASE_URL=<地址> 指向存有同名字体文件的目录（NotoSerifSC-wght.ttf、
+#   LXGWWenKai-Regular.ttf、fusion-pixel-12px-proportional-zh_hans.otf.woff2），校验照样进行
+ARG FLIPBOOK_FONT_BASE_URL=
+ENV FLIPBOOK_CACHE_DIR=/opt/flipbook
+COPY flipbook/ /tmp/flipbook/
+RUN set -e; \
+    pv=$(pip show playwright | awk '/^Version:/ { print $2 }'); \
+    mkdir -p /opt/flipbook/app /opt/flipbook/bin; cd /opt/flipbook/app; \
+    printf '{"private": true, "dependencies": {"@liustack/flipbook": "0.9.0"}, "overrides": {"playwright-core": "%s"}}\n' "$pv" > package.json; \
+    npm install --omit=dev --no-audit --no-fund ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}; \
+    npm cache clean --force; rm -rf /root/.npm; \
+    install -m 755 /tmp/flipbook/ffmpeg /opt/flipbook/bin/ffmpeg; \
+    install -m 755 /tmp/flipbook/flipbook /usr/local/bin/flipbook; \
+    ln -s /opt/ms-playwright /opt/flipbook/browsers; \
+    if [ -z "$FLIPBOOK_FONT_BASE_URL" ]; then unset FLIPBOOK_FONT_BASE_URL; fi; \
+    flipbook check /tmp/flipbook/smoke > /tmp/flipbook/check.json 2>&1 || { cat /tmp/flipbook/check.json; exit 1; }; \
+    flipbook doctor --json > /tmp/flipbook/doctor.json || true; \
+    node -e ' \
+      const d = require("/tmp/flipbook/doctor.json"); \
+      const missing = d.cache.fonts.filter((f) => !f.present).map((f) => f.family); \
+      if (!d.ok || !d.launch.ok || missing.length) { console.error(JSON.stringify(d, null, 2)); process.exit(1); }'; \
+    rm -rf /tmp/flipbook; chmod -R a+rX /opt/flipbook; \
+    flipbook --version
+
 # matplotlib 默认字体不支持中文，图表里的中文会显示成方块
 RUN printf 'font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
 ENV MATPLOTLIBRC=/etc/matplotlibrc

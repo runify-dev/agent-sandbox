@@ -1,0 +1,99 @@
+{
+  "version": 2,
+  "who": {
+    "what": "最小的小猪（小弟）",
+    "where": {
+      "beat": "build",
+      "via": [
+        "picture",
+        "words"
+      ]
+    }
+  },
+  "wants": {
+    "what": "盖一座大灰狼吹不倒的房子",
+    "where": {
+      "beat": "build",
+      "via": [
+        "picture",
+        "words"
+      ]
+    }
+  },
+  "because": {
+    "what": "大灰狼一口气吹倒了哥哥们的稻草房和木头房，又来吹小弟的砖头房",
+    "where": {
+      "beat": "blow",
+      "via": [
+        "picture",
+        "words",
+        "sound"
+      ]
+    }
+  },
+  "becomes": {
+    "what": "砖头房子一动不动，大灰狼掉进开水锅逃走，三只小猪一起住进砖头房子",
+    "where": {
+      "beat": "home",
+      "via": [
+        "picture",
+        "words"
+      ]
+    }
+  },
+  "leave": "踏踏实实做事，才有吹不倒的家",
+  "device": {
+    "what": "一本翻页的图画书：每翻一页是一座房子，同一阵风先后吹向三座房子",
+    "why": "三座房子在同样大小的书页里先后出现、先后挨吹，翻页把稻草、木头和砖头的差别并排摆在观众眼前"
+  },
+  "beats": [
+    {
+      "id": "build",
+      "role": "opening",
+      "at": "setoff",
+      "change": {
+        "from": "三只小猪从妈妈家出发",
+        "to": "稻草房、木头房、砖头房依次盖好，小弟站在砖头房前"
+      }
+    },
+    {
+      "id": "wolf",
+      "role": "turn",
+      "at": "wolf",
+      "change": {
+        "from": "夜里大灰狼走到稻草房前",
+        "to": "大灰狼鼓起腮帮子准备吹"
+      }
+    },
+    {
+      "id": "blow",
+      "role": "build",
+      "at": "blowstraw",
+      "sound": "gust1",
+      "change": {
+        "from": "稻草房被吹散",
+        "to": "木头房也被吹倒，两只小猪逃向小弟家"
+      }
+    },
+    {
+      "id": "hold",
+      "role": "build",
+      "at": "bricknight",
+      "sound": "splash",
+      "change": {
+        "from": "大灰狼对着砖头房使劲吹",
+        "to": "大灰狼从烟囱掉进开水锅，烫得跳了出去"
+      }
+    },
+    {
+      "id": "home",
+      "role": "resolution",
+      "at": "end",
+      "callback": "build",
+      "change": {
+        "from": "大灰狼夹着尾巴逃远",
+        "to": "三只小猪在砖头房前跳舞，书页合上"
+      }
+    }
+  ]
+}

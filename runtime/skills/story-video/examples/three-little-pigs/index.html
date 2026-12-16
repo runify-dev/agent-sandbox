@@ -1,0 +1,348 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: #efe5d0; }
+  #stage { position: absolute; left: 0; top: 0; }
+  #cap { position: absolute; left: 50%; top: 6vh; margin: 0; transform: translateX(-50%); white-space: nowrap;
+         font: 400 4.8vh/1.25 "LXGW WenKai"; color: #2b2622; background: rgba(250, 244, 230, 0.94);
+         padding: 1vh 3.4vh 1.3vh; border-radius: 1.3vh; box-shadow: 0 0.3vh 0 rgba(60, 40, 20, 0.18); opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<p id="cap"></p>
+<script type="module">
+// 示例作品《三只小猪》：11 场、5 个角色（三只小猪 + 大灰狼，旁白），10 页翻页书。
+// 角色、草地、室内、风、碎片、水花、热气、字幕、翻页书来自 storykit.js；三座房子是这个故事特有的，画在本文件里。
+// 所有动作都对着 narration.js 的台词时间（line）和音效时间（cue）安排：改了台词重跑 voice，动作会跟着走。
+import {
+  composition, timeline, setupCanvas, paperLayer, grainLayer, PAPER, onTwos, boil, talk,
+  pencil, hatch, ellipsePoints, ease, lerp,
+} from '/__flipbook/runtime.js';
+import {
+  INK, seg, easeIn, fillPath, blob, poly, rr, boilSeed, camera, shake, critter, meadow, room, flames,
+  gust, flyOff, piece, splash, steam, captions, storybook, talkOf,
+} from './storykit.js';
+import { LINES, CUES } from './narration.js';
+
+const tl = await timeline();
+const W = tl.width, H = tl.height, U = Math.min(W, H) / 1080;
+const ctx = setupCanvas(document.getElementById('stage'), W, H);
+const cap = document.getElementById('cap');
+const G = 880 * U;                                              // 地面
+
+// ---------------------------------------------------------------- 时间：都换算成场景内秒数
+let S;                                                          // 各场景（setup 里由 storybook 给出）
+const LN = Object.fromEntries(LINES.map((l) => [l.id, l]));
+const ls = (id) => LN[id].start - S[LN[id].scene].start;        // 这句台词在本场景里开始的时间
+const le = (id) => LN[id].end - S[LN[id].scene].start;          // ……结束的时间
+const cue = (id, scene) => CUES[id] - S[scene].start;           // 音效在 scene 场景内的时间
+const say = (who, t, scene) => talkOf(LINES, who, t, S[scene].start);   // 给 critter 的 talk
+
+// ---------------------------------------------------------------- 角色
+const pig = (shirt, hat, seed) => critter({ skin: '#f3b3ad', dark: '#d9837f', snout: '#ec9aa1', feet: '#9a6060',
+  nose: 'snout', ears: 'pointy', tail: 'curl', shirt, hat, seed, size: 300 * U });
+const PIG = { big: pig('#e9c25a', 'straw', 'big'), mid: pig('#7fa9d1', 'cap', 'mid'), small: pig('#9cbf83', 'bow', 'small') };
+const WOLF_OPTS = { kind: 'tall', skin: '#8f97a8', dark: '#646c7f', belly: '#d9dce4', seed: 'wolf', size: 520 * U };
+const WOLF = critter(WOLF_OPTS), WOLF_RED = critter({ ...WOLF_OPTS, flush: true });   // 憋红了脸的狼
+const WOLF_LOOK = {
+  grin: { mouth: 'teeth' }, puff: { cheeks: 'puff', mouth: 'flat' }, red: { eyes: 'squeeze', cheeks: 'puff', mouth: 'flat' },
+  tired: { eyes: 'shut', mouth: 'open' }, sly: { eyes: 'angry', mouth: 'smile' }, hurt: { eyes: 'x', mouth: 'teeth' },
+};
+const pigAt = (c, who, x, t, o = {}) => PIG[who].draw(c, x, G, t, o);
+function wolfAt(c, x, t, o = {}) {
+  const look = o.look ?? 'grin', body = look === 'red' || look === 'tired' ? WOLF_RED : WOLF;
+  return body.draw(c, x, G, t, { ...WOLF_LOOK[look], ...o });
+}
+const pigFace = (c, who, x, y, look) => PIG[who].face(c, x, y, 72 * U, look);
+
+// 镜头：以 (px, py) 为中心推近，画面下沿不露出地面以下的空白
+const shot = (c, px, py, z) => camera(c, px, Math.max(py, 700 * U), z * 1.16);
+
+// ---------------------------------------------------------------- 三座房子：由一块块碎片拼成，可以一块块盖起来（build 0~1），也可以被吹散（blow 0~1）
+function strawHouse(c, x, t, o = {}) {
+  const build = o.build ?? 1, blow = o.blow || 0, w = 380 * U, h = 250 * U, rows = 6, cols = 7;
+  let n = 0;
+  for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++, n++) {
+    if (n / 56 > build) continue;
+    const bw = w / cols, bh = h / rows, cx = x - w / 2 + (q + .5) * bw + (r % 2 ? bw * .25 : 0), cy = G - (r + .5) * bh;
+    const [px, py, rot] = flyOff(cx, cy, n, blow, U, tl.seed);
+    piece(c, px, py, rot, (g) => { fillPath(g, '#e9c25a', (p) => p.roundRect(-bw * .6, -bh * .58, bw * 1.2, bh * 1.16, bh * .3));
+      hatch(g, { x: -bw * .6, y: -bh * .58, width: bw * 1.2, height: bh * 1.16 }, { clip: rr(-bw * .6, -bh * .58, bw * 1.2, bh * 1.16, bh * .3), seed: n, spacing: 6, length: bh, angle: -1.45, color: '#a8822c', opacity: .6, tone: .6 }); });
+  }
+  for (let i = 0; i < 14; i++, n++) {
+    if (n / 56 > build) continue;
+    const k = i / 13, rx = x - w / 2 - 60 * U + k * (w + 120 * U), top = G - h - 210 * U * (1 - Math.abs(k - .5) * 2), hh = (G - h - top) + 40 * U;
+    const [px, py, rot] = flyOff(rx, (top + G - h) / 2, n, blow, U, tl.seed);
+    piece(c, px, py, rot, (g) => { fillPath(g, '#d4a640', (p) => p.roundRect(-22 * U, -hh / 2, 44 * U, hh + 20 * U, 16 * U));
+      hatch(g, { x: -22 * U, y: -hh / 2, width: 44 * U, height: hh }, { clip: rr(-22 * U, -hh / 2, 44 * U, hh + 20 * U, 16 * U), seed: 50 + i, spacing: 5, length: hh * .6, angle: -1.5, color: '#8a6a22', opacity: .6, tone: .7 }); });
+  }
+  if (build >= 1 && blow < .15) {
+    fillPath(c, '#8a6446', (g) => g.roundRect(x - 48 * U, G - 130 * U, 96 * U, 130 * U, [44 * U, 44 * U, 0, 0]));
+    pencil(c, [[x - 48 * U, G], [x - 48 * U, G - 90 * U], [x, G - 130 * U], [x + 48 * U, G - 90 * U], [x + 48 * U, G]], { color: INK, width: 3, seed: boilSeed(t, 1) });
+    if (o.window) { blob(c, x + 118 * U, G - 175 * U, 52 * U, 46 * U, '#f4e8bf'); o.window(x + 118 * U, G - 175 * U); pencil(c, ellipsePoints(x + 118 * U, G - 175 * U, 52 * U, 46 * U), { closed: true, color: INK, width: 3, seed: boilSeed(t, 2) }); }
+  }
+}
+function woodHouse(c, x, t, o = {}) {
+  const build = o.build ?? 1, blow = o.blow || 0, w = 380 * U, h = 260 * U, planks = 9, total = 17;
+  let n = 0;
+  for (let i = 0; i < planks; i++, n++) {
+    if (n / total > build) continue;
+    const pw = w / planks, [px, py, rot] = flyOff(x - w / 2 + (i + .5) * pw, G - h / 2, n, blow, U, tl.seed);
+    piece(c, px, py, rot, (g) => { fillPath(g, i % 2 ? '#a4734f' : '#b98a62', (p) => p.rect(-pw / 2, -h / 2, pw, h));
+      pencil(g, [[-pw / 2, -h / 2], [-pw / 2, h / 2], [pw / 2, h / 2], [pw / 2, -h / 2]], { closed: true, color: INK, width: 2.4, seed: boilSeed(t, 10 + i) });
+      blob(g, 0, -h * .38, 4, 4, INK); blob(g, 0, h * .38, 4, 4, INK); });
+  }
+  for (let i = 0; i < 8; i++, n++) {
+    if (n / total > build) continue;
+    const side = i < 4 ? -1 : 1, j = i % 4, ex = x + side * (w / 2 + 50 * U), ax = x, ay = G - h - 200 * U;
+    const cx = (ax + ex) / 2, cy = (ay + G - h) / 2 + (j - 1.5) * 30 * U;
+    const [px, py, rot] = flyOff(cx, cy, n, blow, U, tl.seed);
+    piece(c, px, py, rot + side * .64, (g) => { fillPath(g, '#7a5038', (p) => p.rect(-170 * U, -16 * U, 340 * U, 32 * U));
+      pencil(g, [[-170 * U, -16 * U], [170 * U, -16 * U], [170 * U, 16 * U], [-170 * U, 16 * U]], { closed: true, color: INK, width: 2.4, seed: boilSeed(t, 30 + i) }); });
+  }
+  if (build >= 1 && blow < .15) {
+    fillPath(c, '#d0645a', (g) => g.roundRect(x - 50 * U, G - 136 * U, 100 * U, 136 * U, 10 * U));
+    if (o.window) { fillPath(c, '#f4e8bf', (g) => g.rect(x + 76 * U, G - 222 * U, 96 * U, 86 * U)); o.window(x + 124 * U, G - 179 * U);
+      pencil(c, [[x + 76 * U, G - 222 * U], [x + 172 * U, G - 222 * U], [x + 172 * U, G - 136 * U], [x + 76 * U, G - 136 * U]], { closed: true, color: INK, width: 3, seed: boilSeed(t, 3) }); }
+  }
+}
+function brickHouse(c, x, t, o = {}) {
+  const build = o.build ?? 1, w = 420 * U, h = 290 * U, rows = 9, cols = 8, red = '#cf7c66', s = o.s || 1;
+  c.save(); c.translate(x, G); c.scale(s, s); c.translate(-x, -G);
+  if (build >= 1) { fillPath(c, red, (g) => { g.rect(x + 100 * U, G - h - 250 * U, 76 * U, 180 * U); g.rect(x + 90 * U, G - h - 266 * U, 96 * U, 26 * U); }); }
+  const rowsBuilt = build * rows;
+  for (let r = 0; r < rows; r++) for (let q = 0; q < cols + 1; q++) {
+    const shown = rowsBuilt - r; if (shown <= 0) continue;
+    const bw = w / cols, bh = h / rows, x0 = x - w / 2 + q * bw - (r % 2 ? bw / 2 : 0), x1 = Math.min(x + w / 2, x0 + bw), xa = Math.max(x - w / 2, x0);
+    if (x1 - xa < 4) continue;
+    const drop = shown < 1 ? (1 - ease.outCubic(shown)) * 90 * U : 0;
+    fillPath(c, q % 2 ? red : '#c46e58', (g) => g.rect(xa + 2, G - (r + 1) * bh + 2 - drop, x1 - xa - 4, bh - 4));
+  }
+  if (build >= 1) {
+    poly(c, [[x - w / 2 - 60 * U, G - h + 6], [x, G - h - 220 * U], [x + w / 2 + 60 * U, G - h + 6]], '#e0805e');
+    hatch(c, { x: x - w / 2 - 60 * U, y: G - h - 220 * U, width: w + 120 * U, height: 226 * U }, { seed: 77, clip: (() => { const p = new Path2D(); p.moveTo(x - w / 2 - 60 * U, G - h + 6); p.lineTo(x, G - h - 220 * U); p.lineTo(x + w / 2 + 60 * U, G - h + 6); p.closePath(); return p; })(), spacing: 10, angle: -.8, color: '#9c4630', opacity: .5, tone: .5 });
+    pencil(c, [[x - w / 2 - 60 * U, G - h + 6], [x, G - h - 220 * U], [x + w / 2 + 60 * U, G - h + 6]], { closed: true, color: INK, width: 3.2, seed: boilSeed(t, 4) });
+    pencil(c, [[x - w / 2, G - h], [x - w / 2, G], [x + w / 2, G], [x + w / 2, G - h]], { color: INK, width: 3.2, seed: boilSeed(t, 5) });
+    fillPath(c, '#8fb07a', (g) => g.roundRect(x - 54 * U, G - 150 * U, 108 * U, 150 * U, [50 * U, 50 * U, 0, 0]));
+    fillPath(c, o.lit ? '#f4d77a' : '#cfe3ef', (g) => g.rect(x - 176 * U, G - 230 * U, 92 * U, 82 * U));
+    if (o.window) o.window(x - 130 * U, G - 189 * U);
+    pencil(c, [[x - 176 * U, G - 230 * U], [x - 84 * U, G - 230 * U], [x - 84 * U, G - 148 * U], [x - 176 * U, G - 148 * U]], { closed: true, color: INK, width: 3, seed: boilSeed(t, 6) });
+  }
+  c.restore();
+  return { chimney: [x + 138 * U, G - h - 266 * U], h };
+}
+
+// ---------------------------------------------------------------- 每一页
+const PAGES = [
+  { // 出发：三只小猪从妈妈家走出来，挥手，各自上路
+    scenes: ['setoff'],
+    draw(c, t) {
+      const lt = t - S.setoff.start, go = ls('setoff-2') + 2.6;
+      shot(c, 900 * U, 700 * U, lerp(1.0, 1.08, seg(lt, 0, 9)));
+      DAY.blit(c);
+      fillPath(c, '#f2c7a2', (g) => g.rect(300 * U, G - 200 * U, 240 * U, 200 * U)); poly(c, [[280 * U, G - 196 * U], [420 * U, G - 330 * U], [560 * U, G - 196 * U]], '#b79bd2');
+      fillPath(c, '#7fa9d1', (g) => g.roundRect(390 * U, G - 120 * U, 60 * U, 120 * U, [28 * U, 28 * U, 0, 0]));
+      pencil(c, [[300 * U, G], [300 * U, G - 200 * U], [540 * U, G - 200 * U], [540 * U, G]], { color: INK, width: 3, seed: boilSeed(t, 7) });
+      [['big', 760, 0], ['mid', 1000, 0.3], ['small', 1240, 0.6]].forEach(([who, xs, d], i) => {
+        pigAt(c, who, 0, lt, lt > go + d
+          ? { walk: { from: xs * U, to: (xs + 1300) * U, t0: go + d, t1: go + 3.2 + d }, phase: i }
+          : { walk: { from: (480 + i * 40) * U, to: xs * U, t0: 0.2 + d, t1: 3.0 + d }, phase: i, arms: lt > 3.6 + d && lt < go - 0.6 ? 'wave' : 'rest' });
+      });
+    },
+  },
+  { // 猪大哥的稻草房：来回搬稻草，房子一层层长出来，然后得意地说话
+    scenes: ['straw'],
+    draw(c, t) {
+      const lt = t - S.straw.start, done = ls('straw-2') - 0.2;
+      shot(c, 1000 * U, 760 * U, lerp(1.06, 1.12, seg(lt, 0, 8)));
+      DAY.blit(c);
+      const k = ease.inOutSine(seg(lt, 0.6, done));
+      strawHouse(c, 820 * U, t, { build: k });
+      for (let i = 0; i < 6; i++) if (i / 6 > k * 0.85) fillPath(c, '#e9c25a', (g) => g.roundRect((1480 + (i % 3) * 64 + Math.floor(i / 3) * 30) * U, G - (44 + Math.floor(i / 3) * 36) * U, 70 * U, 40 * U, 14 * U));
+      const working = lt < done, x = working ? lerp(1380, 1100, Math.abs(Math.sin(lt * 1.2))) * U : 1240 * U;
+      pigAt(c, 'big', x, lt, working
+        ? { flip: Math.cos(lt * 1.2) > 0, arms: 'carry', walk: { from: x, to: x + 1, t0: 0, t1: done } }
+        : { arms: lt > done + 0.4 && lt < le('straw-2') ? 'up' : 'rest', talk: say('猪大哥', t, 'straw'), eyes: lt > le('straw-2') - 1.4 ? 'happy' : undefined });
+    },
+  },
+  { // 猪二哥的木头房：扛着木板来回走
+    scenes: ['wood'],
+    draw(c, t) {
+      const lt = t - S.wood.start, done = ls('wood-2') - 0.2;
+      shot(c, 1000 * U, 760 * U, lerp(1.06, 1.12, seg(lt, 0, 8)));
+      DAY.blit(c);
+      woodHouse(c, 820 * U, t, { build: ease.inOutSine(seg(lt, 0.5, done)) });
+      const working = lt < done, x = working ? lerp(1360, 1100, Math.abs(Math.sin(lt * 1.1))) * U : 1250 * U;
+      pigAt(c, 'mid', x, lt, working
+        ? { flip: Math.cos(lt * 1.1) > 0, arms: 'carry' }
+        : { talk: say('猪二哥', t, 'wood'), arms: lt > done + 0.4 && lt < le('wood-2') - 1 ? 'wave' : 'rest' });
+      if (working) { const hx = x + (Math.cos(lt * 1.1) > 0 ? -50 : 50) * U; fillPath(c, '#a4734f', (g) => g.rect(hx - 14 * U, G - 260 * U, 28 * U, 170 * U)); }
+    },
+  },
+  { // 小弟的砖头房：一块一块搬砖，砌得最慢
+    scenes: ['brick'],
+    draw(c, t) {
+      const lt = t - S.brick.start, done = ls('brick-2') - 0.1;
+      shot(c, 1060 * U, 740 * U, lerp(1.0, 1.06, seg(lt, 0, 8)));
+      DAY.blit(c);
+      const k = seg(lt, 0.3, done);
+      brickHouse(c, 900 * U, t, { build: k });
+      for (let i = 0; i < Math.round(12 * (1 - k * 0.7)); i++) fillPath(c, '#cf7c66', (g) => g.rect((1430 + (i % 4) * 54 + (Math.floor(i / 4) % 2) * 27) * U, G - (30 + Math.floor(i / 4) * 30) * U, 50 * U, 27 * U));
+      const working = lt < done, carry = working && Math.cos(lt) > 0, x = working ? lerp(1420, 1170, Math.abs(Math.sin(lt))) * U : 1290 * U;
+      pigAt(c, 'small', x, lt, working
+        ? { flip: Math.cos(lt) > 0, arms: carry ? 'carry' : 'rest', mouth: 'flat' }
+        : { talk: say('小弟', t, 'brick'), arms: 'hips' });
+      if (carry) fillPath(c, '#cf7c66', (g) => g.rect(x - 118 * U, G - 168 * U, 64 * U, 32 * U));
+    },
+  },
+  { // 夜里，大灰狼敲稻草房的门，鼓起腮帮子，一口气把房子吹散（wolf + blowstraw 两场同一页）
+    scenes: ['wolf', 'blowstraw'],
+    draw(c, t) {
+      const lt = t - S.wolf.start;
+      const B = cue('gust1', 'wolf');                                       // 吹气的那一刻（风声）
+      const knock = [ls('wolf-2'), le('wolf-2')], threat = [ls('wolf-4'), le('wolf-4')];
+      const blowK = seg(lt, B + 0.05, B + 2.65), flee = B + 3.4, blowing = lt >= B && lt < flee;
+      c.translate(shake(lt, B - 0.05, B + 3.15, 7 * U, 'sh1'), 0);
+      shot(c, 960 * U, 760 * U, lt < B ? lerp(1.0, 1.08, seg(lt, threat[0], B)) : lerp(1.08, 1.0, seg(lt, B, B + 4)));
+      NIGHT.blit(c);
+      const eyes = lt < knock[0] - 0.4 ? 'shut' : lt < ls('wolf-3') - 0.6 ? 'wide' : lt < le('wolf-3') + 0.7 ? 'open' : 'wide';
+      const pigTalk = lt > ls('wolf-3') && lt < le('wolf-3') && talk(lt, ls('wolf-3'), le('wolf-3'), { seed: 'big' });
+      strawHouse(c, 1280 * U, t, { blow: blowK, window: (x, y) => pigFace(c, 'big', x, y, { eyes, mouth: pigTalk ? 'open' : 'flat' }) });
+      if (blowK >= 0.15) pigAt(c, 'big', 1300 * U, lt, lt > flee
+        ? { walk: { from: 1300 * U, to: 2400 * U, t0: flee, t1: flee + 3.2, cadence: 3.6 }, eyes: 'cry', mouth: 'open' }
+        : { eyes: 'wide', mouth: 'open', arms: 'up' });
+      const puffing = lt >= threat[1] - 0.6 && lt < B;
+      wolfAt(c, 0, lt, {
+        walk: { from: -300 * U, to: 600 * U, t0: 0.2, t1: knock[0] - 0.4 },
+        arms: lt > knock[0] && lt < knock[1] ? 'knock' : lt > threat[0] && lt < threat[0] + 3 ? 'claws' : 'rest',
+        talk: puffing || blowing ? undefined : say('大灰狼', t, 'wolf'),
+        look: blowing ? 'red' : puffing ? 'puff' : 'grin', lean: blowing ? 8 : puffing ? -6 : 0,
+      });
+      if (blowing) gust(c, 820 * U, G - 330 * U, lt, seg(lt, B, B + 0.35) * (1 - seg(lt, flee - 0.6, flee)), 900 * U, U, tl.seed);
+    },
+  },
+  { // 木头房也被吹倒，两只小猪逃走
+    scenes: ['woodnight'],
+    draw(c, t) {
+      const lt = t - S.woodnight.start, B = cue('gust2', 'woodnight');
+      const blowK = seg(lt, B + 0.2, B + 2.6), flee = B + 2.8, blowing = lt >= B && lt < B + 3.2, puffing = lt >= le('woodnight-1') && lt < B;
+      c.translate(shake(lt, B, B + 3, 7 * U, 'sh2'), 0);
+      shot(c, 960 * U, 760 * U, lerp(1.04, 1.0, seg(lt, 3, 8)));
+      NIGHT.blit(c);
+      woodHouse(c, 1260 * U, t, { blow: blowK, window: (x, y) => pigFace(c, 'mid', x, y, { eyes: 'wide', mouth: 'open' }) });
+      pigAt(c, 'big', 1580 * U, lt, lt > flee
+        ? { walk: { from: 1580 * U, to: 2450 * U, t0: flee, t1: flee + 2.7, cadence: 3.6 }, eyes: 'wide', mouth: 'open' }
+        : { eyes: 'wide', mouth: 'flat', arms: lt > B ? 'up' : 'cover', flip: true });
+      if (blowK >= 0.15) pigAt(c, 'mid', 1290 * U, lt, lt > flee + 0.15
+        ? { walk: { from: 1290 * U, to: 2350 * U, t0: flee + 0.15, t1: flee + 2.7, cadence: 3.6 }, eyes: 'cry', mouth: 'open' }
+        : { eyes: 'wide', mouth: 'open', arms: 'up' });
+      wolfAt(c, 600 * U, lt, { talk: blowing || puffing ? undefined : say('大灰狼', t, 'woodnight'), arms: lt < le('woodnight-1') - 1 ? 'claws' : 'rest',
+        look: blowing ? 'red' : puffing ? 'puff' : 'grin', lean: blowing ? 8 : 0 });
+      if (blowing) gust(c, 820 * U, G - 330 * U, lt, seg(lt, B, B + 0.33) * (1 - seg(lt, B + 2.7, B + 3.2)), 900 * U, U, tl.seed);
+    },
+  },
+  { // 砖头房子：狼吹到脸都红了，房子一动不动
+    scenes: ['bricknight'],
+    draw(c, t) {
+      const lt = t - S.bricknight.start, B = cue('gust3', 'bricknight');
+      const tiredAt = B + 4.9, blowing = lt >= B && lt < tiredAt, tired = lt >= tiredAt, puffing = lt >= le('bricknight-2') - 0.1 && lt < B;
+      shot(c, 900 * U, 760 * U, lerp(1.0, 1.1, seg(lt, 3, 10)));
+      NIGHT.blit(c);
+      const pigTalk = talk(lt, ls('bricknight-2'), le('bricknight-2'), { seed: 'small' });
+      brickHouse(c, 1280 * U, t, { lit: true, window: (x, y) => pigFace(c, 'small', x, y, { eyes: lt > B + 2.3 ? 'happy' : 'open', mouth: pigTalk ? 'open' : 'smile' }) });
+      wolfAt(c, 600 * U, lt, { talk: blowing || puffing || tired ? undefined : say('大灰狼', t, 'bricknight'), arms: lt < le('bricknight-1') ? 'knock' : 'rest',
+        look: tired ? 'tired' : blowing ? 'red' : puffing ? 'puff' : 'grin',
+        lean: blowing ? 8 + 4 * Math.sin(lt * 7) : tired ? 14 : 0, dy: tired ? 16 * U : 0 });
+      if (blowing) gust(c, 820 * U, G - 330 * U, lt, seg(lt, B, B + 0.33) * (1 - seg(lt, tiredAt - 0.5, tiredAt)), 720 * U, U, tl.seed);
+    },
+  },
+  { // 狼爬上屋顶，钻进烟囱
+    scenes: ['roof'],
+    draw(c, t) {
+      const lt = t - S.roof.start;
+      camera(c, 1080 * U, 520 * U, lerp(1.15, 1.35, seg(lt, 0, 5)));
+      NIGHT.blit(c);
+      const H0 = brickHouse(c, 1000 * U, t, { lit: true });
+      const hTop = G - H0.h, apex = [1000 * U, hTop - 220 * U], eave = [1000 * U - 270 * U, hTop];
+      const k = ease.inOutSine(seg(lt, 0, 2.2)), chim = H0.chimney;
+      let px, py, sink = 0;
+      if (lt < 2.2) { px = lerp(eave[0] + 40 * U, apex[0] - 20 * U, k); py = lerp(eave[1], apex[1] + 10 * U, k); }
+      else if (lt < 2.9) { const q = ease.inOutSine(seg(lt, 2.2, 2.9)); px = lerp(apex[0] - 20 * U, chim[0], q); py = lerp(apex[1] + 10 * U, chim[1], q) - 140 * U * 4 * q * (1 - q); }
+      else { [px, py] = chim; sink = ease.inOutSine(seg(lt, 3.1, 4.1)); }
+      c.save();
+      if (lt > 2.9) { c.beginPath(); c.rect(-W, -H, 3 * W, hTop - 70 * U + H); c.clip(); }     // 钻进烟囱：烟囱口以下不画
+      camera(c, px, py, 0.62);
+      wolfAt(c, px, lt, { look: 'sly', dy: py - G + sink * 600 * U, walk: lt < 2.2 ? { from: px, to: px + 1, t0: 0, t1: 2.2 } : undefined });
+      c.restore();
+      if (lt > 2.9) fillPath(c, '#cf7c66', (g) => { g.rect(1000 * U + 100 * U, hTop - 250 * U, 76 * U, 180 * U); g.rect(1000 * U + 90 * U, hTop - 266 * U, 96 * U, 26 * U); });
+    },
+  },
+  { // 屋里：狼掉进开水锅，烫得从烟囱窜出去，三只小猪欢呼
+    scenes: ['pot'],
+    draw(c, t) {
+      const lt = t - S.pot.start, SP = cue('splash', 'pot'), out = SP + 2.0, cheer = lt > SP + 2.4;
+      c.translate(0, shake(lt, SP, SP + 1, 9 * U, 'sh3'));
+      shot(c, 960 * U, 700 * U, lerp(1.0, 1.06, seg(lt, 0, SP)));
+      ROOM.blit(c);
+      const fx = 770 * U, potY = G - 120 * U;
+      flames(c, fx, G, 330 * U, t, tl.seed);
+      const feet = lt < SP ? lerp(-200 * U, potY - 20 * U, easeIn(seg(lt, SP - 0.7, SP)))
+        : lt < out ? potY - 20 * U - 40 * U * Math.abs(Math.sin((lt - SP) * 14))
+        : lerp(potY - 20 * U, -900 * U, ease.inOutSine(seg(lt, out, out + 0.6)));
+      if (lt > SP - 0.7 && lt < out + 0.6) { c.save(); camera(c, fx, feet, 0.62); wolfAt(c, fx - 40 * U, lt, { look: lt < SP ? 'sly' : 'hurt', dy: feet - G, arms: lt >= SP ? 'flail' : 'rest' }); c.restore(); }
+      fillPath(c, '#4f5463', (g) => { g.moveTo(fx - 220 * U, potY - 120 * U); g.lineTo(fx + 220 * U, potY - 120 * U); g.lineTo(fx + 190 * U, potY + 60 * U); g.lineTo(fx - 190 * U, potY + 60 * U); g.closePath(); });
+      blob(c, fx, potY - 120 * U, 220 * U, 34 * U, '#cfe3ef');
+      pencil(c, ellipsePoints(fx, potY - 120 * U, 220 * U, 34 * U), { closed: true, color: INK, width: 3, seed: boilSeed(t, 8) });
+      steam(c, fx, potY - 150 * U, t, 4, U, 80);
+      splash(c, fx, potY - 130 * U, seg(lt, SP, SP + 0.9), U, tl.seed);
+      ['small', 'mid', 'big'].forEach((who, i) => pigAt(c, who, (1160 + i * 200) * U, lt, {
+        flip: true, phase: i, eyes: lt < SP ? (i ? 'wide' : 'open') : cheer ? 'happy' : 'wide', mouth: i || cheer ? 'open' : 'flat',
+        arms: cheer ? 'up' : 'rest', hop: cheer ? (lt * 1.6 + i * 0.3) % 1 : 0 }));
+    },
+  },
+  { // 结局：狼夹着尾巴逃远，三只小猪在砖头房前跳舞
+    scenes: ['end'],
+    draw(c, t) {
+      const lt = t - S.end.start, dance = lt > cue('ding', 'end');
+      shot(c, 960 * U, 760 * U, lerp(1.0, 1.06, seg(lt, 0, 12)));
+      DAY.blit(c);
+      brickHouse(c, 1150 * U, t, {});
+      if (lt < 4.4) { c.save(); const wx = lerp(560, -200, ease.inOutSine(seg(lt, 0, 4.2))) * U; camera(c, wx, G - 60 * U, 0.38); wolfAt(c, wx, lt, { flip: true, look: 'hurt', eyes: 'cry', walk: { from: wx, to: wx - 1, t0: 0, t1: 4.2, cadence: 3.4 }, dy: -60 * U }); c.restore(); }
+      const big = [ls('end-2'), le('end-2')];
+      pigAt(c, 'big', 620 * U, lt, { talk: say('猪大哥', t, 'end'), arms: dance ? 'up' : lt > big[0] && lt < big[1] ? 'wave' : 'rest', eyes: dance ? 'happy' : undefined, hop: dance ? (lt * 1.2) % 1 : 0 });
+      pigAt(c, 'mid', 830 * U, lt, { arms: dance ? 'up' : 'rest', eyes: dance ? 'happy' : undefined, hop: dance ? (lt * 1.2 + 0.33) % 1 : 0, phase: 1 });
+      pigAt(c, 'small', 1480 * U, lt, { flip: lt > big[0] && !dance, arms: dance ? 'up' : 'rest', eyes: dance || lt < 4 ? 'happy' : undefined, hop: dance ? (lt * 1.2 + 0.66) % 1 : 0, phase: 2 });
+    },
+  },
+];
+
+let DAY, NIGHT, ROOM, book;
+composition({
+  setup() {
+    paperLayer(W, H, { seed: tl.seed, color: PAPER.cream });
+    DAY = meadow({ W, H, ground: G, seed: tl.seed });
+    NIGHT = meadow({ W, H, ground: G, seed: tl.seed, night: true });
+    ROOM = room({ W, H, ground: G, seed: tl.seed, fireplace: { x: 770 * U } });
+    book = storybook({ tl, pages: PAGES });
+    S = book.scenes;
+    grainLayer(W, H, { seed: tl.seed, vignette: 0.25 });
+  },
+  seek(time) {
+    const t = onTwos(time, tl.fps);
+    const b = boil(t, tl.fps, { every: 2, amount: 1.2, seed: 2 });
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(W / 2 + b.x, H / 2 + b.y); ctx.rotate(b.rotate); ctx.translate(-W / 2, -H / 2);
+    book.draw(ctx, t);
+    ctx.restore();
+    const fade = 0.9 * seg(time, tl.durationSec - 1.2, tl.durationSec - 0.2);   // 结尾淡回白纸
+    if (fade > 0) { ctx.fillStyle = `rgba(239, 229, 208, ${fade})`; ctx.fillRect(0, 0, W, H); }
+    captions(cap, tl, time);
+  },
+});
+</script>
+</body>
+</html>

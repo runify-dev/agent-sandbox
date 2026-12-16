@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: #1d1b22; }
+  #cap { position: absolute; left: 0; right: 0; top: 70%; margin: 0; text-align: center; font: 400 8vh "LXGW WenKai"; color: #fff4d6; opacity: 0; }
+  #cap span { background: #1d1b22; padding: 0 2vh; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<p id="cap"><span>灯亮了</span></p>
+<script type="module">
+// 镜像构建时的 flipbook 冒烟测试（runtime/Dockerfile）：跑一次 check，flipbook 顺带下载并校验字体
+import { composition, timeline, setupCanvas, cueProgress, clamp } from '/__flipbook/runtime.js';
+const tl = await timeline();
+const W = tl.width, H = tl.height;
+const ctx = setupCanvas(document.getElementById('stage'), W, H);
+const cap = document.getElementById('cap');
+composition({
+  seek(t) {
+    const glow = clamp((t - 2) / 2, 0, 1);
+    ctx.fillStyle = '#1d1b22'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(255, 200, 90, ${0.15 + 0.6 * glow})`; ctx.fillRect(0, 0, W, H * glow);
+    ctx.fillStyle = '#f2c95a'; ctx.beginPath(); ctx.arc(W / 2, Math.min(H / 2, t * 60), 6 + 30 * glow, 0, Math.PI * 2); ctx.fill();
+    cap.style.opacity = String(cueProgress(tl, t, 'on'));
+  },
+});
+</script>
+</body>
+</html>

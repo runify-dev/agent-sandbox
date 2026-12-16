@@ -580,7 +580,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT），来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT）；story-video 是我们自己写的，渲染器用 [liustack/flipbook](https://github.com/liustack/flipbook)（MIT）。来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -592,6 +592,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
 | [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），离线中文配音（100 个音色），输出 MP4 | manim、LaTeX、ffmpeg、sherpa-onnx + Kokoro 模型 |
+| [story-video](runtime/skills/story-video/SKILL.md) | 做讲故事的配音动画短片：童话、寓言、绘本、儿童故事。剪纸加铅笔手绘的纸面风格，卡通动物纸偶会走路、说话、换表情，翻页书转场，多角色离线中文配音，顶部字幕和音效，输出 MP4；自带完整示例《三只小猪》 | flipbook（Chromium 逐帧渲染）、ffmpeg、sherpa-onnx + Kokoro 模型 |
 | [analyze](runtime/skills/analyze/SKILL.md) | 回答数据问题：查指标、找变化原因、对比分组、写完整的分析报告 | pandas、DuckDB |
 | [explore-data](runtime/skills/explore-data/SKILL.md) | 拿到新表格先摸清结构、空值、分布、重复和异常值，判断数据质量 | pandas、DuckDB |
 | [statistical-analysis](runtime/skills/statistical-analysis/SKILL.md) | 描述统计、趋势、异常检测、相关性、假设检验（如 A/B 测试） | scipy、pandas |
@@ -610,6 +611,8 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 新增技能：在 `runtime/skills/` 下建目录，放 `SKILL.md`（frontmatter 里写 `name` 和 `description`，`name` 和目录名一致；搜索主要靠 description，用户可能的说法都写进去，用中文写）、脚本、可选的 `run.sh` 和 `test.sh`。SKILL.md 里的脚本路径写 `/opt/skills/<技能名>/…` 的绝对路径。依赖要预装在镜像里（`requirements.txt`、Dockerfile 里的 npm 包），模型不能安装。构建时 `ctx skills --check` 检查 SKILL.md 的格式，不合格则构建失败
 - 构建时可以用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com` 指定 npm 镜像源，和 `APT_MIRROR`、`PIP_INDEX_URL` 一样
 - 配音模型（约 430MB）构建时从 Hugging Face 下载，固定版本，按 `runtime/models/kokoro-multi-lang-v1_1.sha256` 逐个文件校验。访问 Hugging Face 慢时，用 `--build-arg KOKORO_BASE_URL=<地址>` 换成目录结构相同的镜像站或本地 HTTP 服务，校验照样进行
+- story-video 的渲染器 flipbook（npm `@liustack/flipbook` 0.9.0）装在 `/opt/flipbook`，和 webshot 共用 `/opt/ms-playwright` 里的 Chromium（用 npm overrides 把它依赖的 playwright-core 换成和 Python Playwright 同一版本，不再另下一份约 280MB 的浏览器）。它只允许用三套中文字体（思源宋体、霞鹜文楷、缝合像素体，OFL，约 51MB），构建时由 flipbook 从 GitHub 下载并按 sha256 校验；访问 GitHub 慢时用 `--build-arg FLIPBOOK_FONT_BASE_URL=<地址>` 指向存有这三个字体文件（`NotoSerifSC-wght.ttf`、`LXGWWenKai-Regular.ttf`、`fusion-pixel-12px-proportional-zh_hans.otf.woff2`）的目录。构建时对 `runtime/flipbook/smoke/` 里的小作品跑一次 `flipbook check`
+- story-video 渲染 1080p 时每页要约 1.5GB 内存：`SANDBOX_MEMORY_MB` 不到 2048 时 `story-video render` 自动改成 1280x720 渲染（约 0.9GB）。1 核时 1 分钟的片子约要 5 分钟渲染，2 核以上快一倍左右
 
 ## 安全说明
 

@@ -1,0 +1,5 @@
+{
+  "version": 1, "width": 320, "height": 180, "fps": 24, "seed": 1, "bpm": 120, "beatsPerBar": 4,
+  "scenes": [{ "id": "dark", "bars": 1 }, { "id": "spark", "bars": 1 }, { "id": "lit", "bars": 2 }],
+  "cues": [{ "id": "on", "scene": "lit", "beat": 0, "kind": "text", "text": "灯亮了", "settleBeats": 1 }]
+}

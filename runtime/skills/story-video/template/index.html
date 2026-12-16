@@ -1,0 +1,125 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: #efe5d0; }
+  #stage { position: absolute; left: 0; top: 0; }
+  /* 顶部字幕：一次一句，由 storykit 的 captions() 按 timeline 的 text cue 切换 */
+  #cap { position: absolute; left: 50%; top: 6vh; margin: 0; transform: translateX(-50%); white-space: nowrap;
+         font: 400 4.8vh/1.25 "LXGW WenKai"; color: #2b2622; background: rgba(250, 244, 230, 0.94);
+         padding: 1vh 3.4vh 1.3vh; border-radius: 1.3vh; box-shadow: 0 0.3vh 0 rgba(60, 40, 20, 0.18); opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<p id="cap"></p>
+<script type="module">
+// 示例作品：小兔子种胡萝卜。换成自己的故事时，保留结构（场景页、字幕、翻页书），改角色和每一页的画法。
+import { composition, timeline, setupCanvas, paperLayer, grainLayer, onTwos, boil, ease, lerp } from '/__flipbook/runtime.js';
+import { INK, seg, blob, poly, fillPath, camera, critter, meadow, captions, storybook, talkOf } from './storykit.js';
+import { LINES, CUES } from './narration.js';
+
+const tl = await timeline();
+const W = tl.width, H = tl.height, U = Math.min(W, H) / 1080;   // U：按 1080 高的画面写坐标，乘 U 适配别的尺寸
+const ctx = setupCanvas(document.getElementById('stage'), W, H);
+const cap = document.getElementById('cap');
+const G = 880 * U;                                              // 地面
+const bunny = critter({ skin: '#f6f1ea', ears: 'long', nose: 'button', tail: 'puff', shirt: '#9cbf83', size: 300 * U, seed: 'bunny' });
+let DAY, book;
+const PLOT = 760 * U;                                           // 菜地的位置
+
+function soil(c) {
+  fillPath(c, '#8a6446', (g) => g.ellipse(PLOT, G + 18 * U, 170 * U, 34 * U, 0, 0, Math.PI * 2));
+}
+function sprout(c, h) {                                          // h 0~1：小芽的高度
+  if (h <= 0) return;
+  c.strokeStyle = '#4f8a3f'; c.lineWidth = 8 * U; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(PLOT, G); c.lineTo(PLOT, G - 120 * U * h); c.stroke();
+  for (const s of [-1, 1]) {
+    c.save(); c.translate(PLOT, G - 120 * U * h); c.rotate(s * 0.7);
+    blob(c, 0, -26 * U * h, 14 * U * h, 30 * U * h, '#6fae57'); c.restore();
+  }
+}
+function carrot(c, x, y, s, rot = 0) {
+  c.save(); c.translate(x, y); c.rotate(rot); c.scale(s, s);
+  poly(c, [[-34 * U, 0], [34 * U, 0], [0, 190 * U]], '#ef8a3c');
+  c.strokeStyle = INK; c.lineWidth = 3 * U;
+  for (const k of [40, 80, 120]) { c.beginPath(); c.moveTo(-18 * U, k * U); c.lineTo(-6 * U, (k + 6) * U); c.stroke(); }
+  for (const a of [-0.5, 0, 0.5]) { c.save(); c.rotate(a); blob(c, 0, -50 * U, 14 * U, 50 * U, '#6fae57'); c.restore(); }
+  c.restore();
+}
+
+const PAGES = [
+  {
+    scenes: ['plant'],
+    draw(c, t) {
+      const lt = t - book.scenes.plant.start;                    // 场景内时间
+      camera(c, 900 * U, 700 * U, lerp(1.0, 1.08, seg(lt, 0, 5)));   // 慢慢推近，画面不会定住
+      DAY.blit(c); soil(c);
+      const crouch = seg(lt, 2.6, 3.2) * (1 - seg(lt, 4.2, 4.8));
+      bunny.draw(c, 0, G, lt, {
+        walk: { from: 300 * U, to: 620 * U, t0: 0.2, t1: 2.4 },
+        arms: crouch > 0 ? { armFront: -40 - 30 * Math.sin(lt * 10), foreFront: -40 } : 'carry',
+        lean: 25 * crouch, eyes: lt > 4.8 ? 'happy' : undefined,
+      });
+      if (lt < 2.8) blob(c, lerp(370, 690, seg(lt, 0.2, 2.4)) * U, G - 150 * U, 8 * U, 6 * U, '#8a6446');   // 手里的种子
+    },
+  },
+  {
+    scenes: ['wait'],
+    draw(c, t) {
+      const lt = t - book.scenes.wait.start;
+      camera(c, 900 * U, 720 * U, lerp(1.04, 1.12, seg(lt, 0, 6)));
+      DAY.blit(c);
+      const sx = lerp(300, 1600, (lt / 2.2) % 1) * U;             // 太阳一天天升起又落下
+      blob(c, sx, (420 - 260 * Math.sin(Math.PI * ((lt / 2.2) % 1))) * U, 60 * U, 60 * U, '#f2c95a');
+      soil(c); sprout(c, 0.25 + 0.05 * seg(lt, 0, 5));
+      bunny.draw(c, 1040 * U, G, lt, { flip: true, arms: 'hips', talk: talkOf(LINES, '小兔子', t, book.scenes.wait.start), mouth: 'flat', lean: -6 });
+    },
+  },
+  {
+    scenes: ['grow'],
+    draw(c, t) {
+      const lt = t - book.scenes.grow.start;
+      camera(c, 900 * U, 720 * U, lerp(1.1, 1.0, seg(lt, 0, 6)));
+      DAY.blit(c); soil(c);
+      const pop = CUES.pop - book.scenes.grow.start;           // “叮”的那一刻（lines.json 里的 cue）胡萝卜正好拔出来
+      const pull = seg(lt, pop - 0.6, pop);
+      if (lt < pop - 0.6) {
+        sprout(c, 0.25 + 0.75 * ease.inOutSine(seg(lt, 0.4, pop - 0.8)));
+        for (let i = 0; i < 6; i++) blob(c, (PLOT + 40 * U + i * 14 * U), G - 160 * U + ((lt * 3 + i / 6) % 1) * 140 * U, 4 * U, 7 * U, '#8fc4e6');   // 水滴
+        fillPath(c, '#7fa9d1', (g) => g.roundRect(PLOT + 70 * U, G - 250 * U, 110 * U, 70 * U, 14 * U));   // 水壶
+        bunny.draw(c, 1000 * U, G, lt, { flip: true, arms: 'carry' });
+      } else {
+        const hop = lt > pop + 0.2 ? (lt * 1.3) % 1 : 0;
+        const at = bunny.draw(c, 940 * U, G, lt, { flip: true, arms: 'up', eyes: 'happy', mouth: 'open', hop });
+        carrot(c, lerp(PLOT, at.x - 120 * U, pull), lerp(G - 30 * U, at.y - 150 * U, pull), lerp(0.7, 1, pull), lerp(0, -0.4, pull));
+      }
+    },
+  },
+];
+
+composition({
+  setup() {
+    paperLayer(W, H, { seed: tl.seed });
+    DAY = meadow({ W, H, ground: G, seed: tl.seed, tree: 1600 * U });
+    book = storybook({ tl, pages: PAGES });
+    grainLayer(W, H, { seed: tl.seed, vignette: 0.25 });
+  },
+  seek(time) {
+    const t = onTwos(time, tl.fps);                              // 一拍两帧：12 张/秒的手绘节奏
+    const b = boil(t, tl.fps, { every: 2, amount: 1.2, seed: 2 });
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(W / 2 + b.x, H / 2 + b.y); ctx.rotate(b.rotate); ctx.translate(-W / 2, -H / 2);
+    book.draw(ctx, t);
+    ctx.restore();
+    const fade = 0.9 * seg(time, tl.durationSec - 1.2, tl.durationSec - 0.2);   // 结尾淡回白纸
+    if (fade > 0) { ctx.fillStyle = `rgba(239, 229, 208, ${fade})`; ctx.fillRect(0, 0, W, H); }
+    captions(cap, tl, time);
+  },
+});
+</script>
+</body>
+</html>

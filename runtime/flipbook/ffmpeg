@@ -1,0 +1,12 @@
+#!/bin/sh
+# flipbook 专用的 ffmpeg 兼容层（装在 /opt/flipbook/bin/ffmpeg，/usr/local/bin/flipbook 把它放在 PATH 最前面）。
+# flipbook 0.9 测响度时用 ebur128=framelog=quiet，quiet 这个取值是 ffmpeg 6 才加的；镜像里 Debian 12 的 ffmpeg 5.1
+# 不认识它，混音会失败。这里换成等价的数值 -8（AV_LOG_QUIET），其他参数原样交给系统的 ffmpeg。
+for a do
+    shift
+    case $a in
+        *framelog=quiet*) a=$(printf '%s' "$a" | sed 's/framelog=quiet/framelog=-8/g') ;;
+    esac
+    set -- "$@" "$a"
+done
+exec /usr/bin/ffmpeg "$@"

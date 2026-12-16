@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "who": { "what": "一盏灯", "where": { "beat": "dark", "via": ["picture"] } },
+  "wants": { "what": "亮起来", "where": { "beat": "spark", "via": ["picture"] } },
+  "because": { "what": "一点火星落进灯芯", "where": { "beat": "spark", "via": ["picture"] } },
+  "becomes": { "what": "灯亮了", "where": { "beat": "lit", "via": ["picture", "words"] } },
+  "leave": "一点火星就够了",
+  "device": { "what": "画面中央的一盏灯", "why": "从暗到亮只发生在这一盏灯上" },
+  "beats": [
+    { "id": "dark", "role": "opening", "at": "dark", "change": { "from": "灯是暗的", "to": "一点火星从上面落下" } },
+    { "id": "spark", "role": "turn", "at": "spark", "change": { "from": "火星落到灯芯", "to": "灯芯开始发红" } },
+    { "id": "lit", "role": "resolution", "at": "lit", "change": { "from": "灯亮起来", "to": "暖光铺满画面" }, "text": ["灯亮了"] }
+  ]
+}

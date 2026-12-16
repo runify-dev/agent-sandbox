@@ -30,6 +30,14 @@
 - 版本：commit `a0048d9e265499038f34a9aa58ff16d306b5034c`
 - 许可证：MIT，`manim-skill/LICENSE.txt` 是原文
 
+`story-video` 是 agent-sandbox 自己写的（SKILL.md、`run.sh`、`tools/voice.py`、`template/`（含绘图工具箱 `storykit.js`）、`reference/`、`examples/three-little-pigs/`、`test.sh`），没有上游。它用到的第三方组件：
+
+- 渲染器 flipbook：https://github.com/liustack/flipbook ，npm 包 `@liustack/flipbook` 0.9.0，MIT。装在镜像的 `/opt/flipbook/app`，它自带的英文参考文档（`node_modules/@liustack/flipbook/skills/flipbook/references/`）由 SKILL.md 引用，没有复制进本仓库。`runtime/flipbook/ffmpeg` 是兼容层：flipbook 0.9 测响度用了 ffmpeg 6 才有的 `ebur128=framelog=quiet`，镜像里 Debian 12 的 ffmpeg 5.1 不认识，换成等价的 `framelog=-8`
+- flipbook 允许的三套字体：思源宋体 Noto Serif SC（OFL）、霞鹜文楷 LXGW WenKai（OFL）、缝合像素体 Fusion Pixel 12px（OFL），构建时由 flipbook 下载并校验
+- 配音：复用 manim-skill 的 `tools/tts-generate.py` 和预装的 Kokoro 模型（见下文）
+
+升级 flipbook：改 Dockerfile 里的版本号，读一遍新版的 `skills/flipbook/references/` 有没有改规则或命令（SKILL.md 里引用了 `story.md`、`rules.md`、`troubleshooting.md` 等），看 ffmpeg 兼容层还需不需要，然后构建镜像跑 `story-video/test.sh`（它会渲染模板作品、检查示例《三只小猪》）。
+
 ### 改动
 
 脚本（`scripts/`、`LICENSE.txt`、模板和 schema）和上游一致，没有修改（下面写明的新增脚本除外）。改动的只有说明文档，修改过的文件开头都有注释说明：
