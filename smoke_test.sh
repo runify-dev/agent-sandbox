@@ -162,6 +162,16 @@ check "matplotlib chinese font" 'WenQuanYi' "$(ex '{"scope":"a","language":"pyth
 if docker compose logs --no-log-prefix sandbox-server 2>/dev/null | grep 'sandbox server listening' | tail -n 1 | grep -q '"network":"proxy"'; then
   check "pip install from allowlisted pypi" 'PIPOK' "$(ex '{"scope":"a","language":"bash","timeout":120,"code":"pip install --user -q cowsay 2>&1 | tail -3; python3 -c \"import cowsay; print(\\\"PIP\\\" + \\\"OK\\\")\""}')"
   check "non-allowlisted host denied (50001 in error)" 'Tunnel connection failed: 403 sandbox egress denied [50001]' "$(ex '{"scope":"a","language":"python","timeout":30,"code":"import requests\ntry:\n  requests.get(\"https://example.com\", timeout=10)\n  print(\"REACHED\")\nexcept Exception as e:\n  print(e)"}')"
+  # web-research：webfetch 走白名单代理，被拦时报出原因；websearch 从 SANDBOX_TCP_FORWARDS 找到 SearXNG
+  r=$(ex '{"scope":"a","language":"bash","timeout":120,"code":"webfetch https://example.com/ 2>&1; echo rc=$?"}')
+  check "webfetch reports egress denial" '被沙箱白名单拦下：[50001]' "$r"
+  check "webfetch denial exit code" 'rc=4' "$r"
+  if docker compose ps --status running --services 2>/dev/null | grep -qx searxng; then
+    # 搜索引擎可能限流或连不上（退出码 3），这里只确认连到了 SearXNG（连不上是 1）
+    check "websearch reaches searxng" 'REACHED' "$(ex '{"scope":"a","language":"bash","timeout":60,"code":"websearch python -n 3 >/dev/null 2>&1; [ $? -ne 1 ] && echo REACHED"}')"
+  else
+    check "websearch finds searxng forward" '连不上搜索服务 http://sandbox-egress-proxy:8888' "$(ex '{"scope":"a","language":"bash","timeout":60,"code":"websearch python 2>&1; true"}')"
+  fi
   r=$(curl -s $B/v1/egress -H "$H")
   check "egress policy mode" '{"code":0,"message":"ok","data":{"mode":"proxy","allowlist":[' "$r"
   check "egress policy ports" '"ports":[' "$r"

@@ -29,7 +29,9 @@ services:
       SANDBOX_EGRESS_APPROVABLE: ${SANDBOX_EGRESS_APPROVABLE:-}
       SANDBOX_EGRESS_GRANT_TTL: ${SANDBOX_EGRESS_GRANT_TTL:-720h}
       SANDBOX_EGRESS_GRANT_MAX_TTL: ${SANDBOX_EGRESS_GRANT_MAX_TTL:-720h}
-      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-}
+      # TCP 转发：沙箱连 sandbox-egress-proxy:<监听端口> 转到目标。8888=searxng:8080 是给 websearch 用的搜索服务，
+      # 自己配数据库等转发时记得把它一起写上，比如 8888=searxng:8080,5432=10.0.0.8:5432
+      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-8888=searxng:8080}
       SANDBOX_PIP_INDEX_URL: ${SANDBOX_PIP_INDEX_URL:-}
       SANDBOX_NPM_REGISTRY: ${SANDBOX_NPM_REGISTRY:-}
       # 加密 secret 环境变量的密钥：openssl rand -base64 32，不配置时不能保存 secret
@@ -46,6 +48,18 @@ services:
         aliases: [sandbox-egress-proxy]
     ports:
       - "127.0.0.1:8090:8090"
+
+  # 网页搜索（沙箱里的 websearch 命令用，不需要搜索 API 的 key）：SearXNG 汇总 bing、百度、搜狗等搜索引擎的结果。
+  # 不暴露端口、不接入沙箱网络，沙箱只能通过上面的 TCP 转发访问它；它自己直接出网，不受沙箱白名单限制。
+  # 配置在 searxng/settings.yml（启用哪些搜索引擎等），改完 docker compose up -d searxng
+  searxng:
+    image: ${SEARXNG_IMAGE:-searxng/searxng:2026.12.12-24d2ed53d}
+    restart: unless-stopped
+    environment:
+      # 只用于内部签名，不对外：没有配置时用一个固定值，生产环境 install.sh 会生成随机值
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-agent-sandbox-searxng-dev-secret}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
 networks:
   # 沙箱容器只接入这个网络。internal 网络没有出网路由，只能访问同网络里的白名单代理

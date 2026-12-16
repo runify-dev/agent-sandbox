@@ -17,7 +17,7 @@
 - chatA 的容器里根本没有挂载 chatB 的目录，对话之间真正隔离；`/opt/user` 所有对话共享
 - 不传 session 时，`/opt/workspace` 和 `/opt/user` 都是 scope 的长期空间
 - 第一次调用时创建容器，之后的调用通过 `exec` 复用；空闲超过 `SANDBOX_IDLE_TTL`（默认 10 分钟）自动销毁容器，**数据保留**
-- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、离线中文配音（sherpa-onnx + Kokoro 模型）、无界面浏览器（Playwright + Chromium，`webshot` 命令给 HTML 截图、转 PDF）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
+- 运行时镜像包含 Python 3.13、Node.js 22、ffmpeg、LibreOffice、LaTeX（texlive，manim 公式用）、离线中文配音（sherpa-onnx + Kokoro 模型）、无界面浏览器（Playwright + Chromium，`webshot` 命令给 HTML 截图、转 PDF）、联网搜索和读网页（`websearch` 调用自建的 SearXNG，`webfetch` 用 crawl4ai 把网页正文转成 Markdown，见[网页搜索](#网页搜索searxng)）、git/curl/wget/zip/unzip/jq、数据库客户端（sqlite3/psql/mysql/redis-cli）和常用的 Python 包（含 SQLAlchemy、PostgreSQL/MySQL/Oracle/SQL Server/Redis/MongoDB/DuckDB/ClickHouse 驱动）（git 只能用 https 克隆，ssh 不可用），以及内置的上下文工具 `ctx`：对话级数据在 `/opt/workspace/.context`、用户级在 `/opt/user/.context`，按问题只召回相关内容，见 [docs/ctx.md](docs/ctx.md)；还内置了一组技能，放在 `/opt/skills`，见下文"内置技能"
 
 建议在给模型的工具说明里写明：当前对话的工作目录是 `/opt/workspace`，生成的文件都放在这里；`/opt/user` 是用户的长期空间，只有用户明确要求时才使用。scope 和 session 由业务方根据当前会话填写，不要让模型传。
 
@@ -495,7 +495,7 @@ def download_from_sandbox(scope: str, session: str | None, path: str, dest: str)
 | `SANDBOX_EGRESS_APPROVABLE` | 空 | 用户可以自己批准开通的范围，逗号分隔：`*`（任何网站）、`example.com`、`*.example.com`、IP（`203.0.113.10`）、CIDR（`203.0.113.0/24`）；为空时不能批准（见「网络授权」）。IP 和 CIDR 只匹配直接用 IP 访问的请求，不匹配域名解析出的 IP。格式不对时服务启动失败 |
 | `SANDBOX_EGRESS_GRANT_TTL` | `720h` | 网络授权的默认有效期 |
 | `SANDBOX_EGRESS_GRANT_MAX_TTL` | `720h` | 网络授权有效期上限 |
-| `SANDBOX_TCP_FORWARDS` | 空 | proxy 模式下的 TCP 转发，用于数据库等非 HTTP 协议，格式 `监听端口=目标主机:端口`，多条用逗号分隔，见下方「连接数据库」 |
+| `SANDBOX_TCP_FORWARDS` | 空（compose 中为 `8888=searxng:8080`） | proxy 模式下的 TCP 转发，用于数据库等非 HTTP 协议，格式 `监听端口=目标主机:端口`，多条用逗号分隔，见下方「连接数据库」。compose 默认转发到网页搜索服务，自己配置时要把 `8888=searxng:8080` 一起写上，见「网页搜索」 |
 | `SANDBOX_PIP_INDEX_URL` | 空 | 注入容器的 `PIP_INDEX_URL` |
 | `SANDBOX_NPM_REGISTRY` | 空 | 注入容器的 npm registry |
 | `SANDBOX_SECRET_KEY` | 空 | 加密 secret 环境变量的密钥，32 字节 base64（`openssl rand -base64 32`）。不配置时不能保存 secret；丢失或更换后已保存的 secret 无法解密，需要重新填写 |
@@ -564,6 +564,18 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 每次连接都会记录到服务日志（`tcp forward`）
 - 数据库账号密码需要交给沙箱里的程序，AI 能看到，请使用只读账号并只授权需要的库表
 
+### 网页搜索（SearXNG）
+
+内置技能 web-research 的 `websearch` 命令不用任何搜索 API 的 key，而是调用和沙箱服务部署在一起的 [SearXNG](https://github.com/searxng/searxng)（AGPL-3.0，单独的容器，没有改它的代码）。SearXNG 汇总 bing、百度、搜狗、360、Google、DuckDuckGo 等搜索引擎的结果：
+
+- `docker-compose.yml` 里的 `searxng` 服务，配置在 [searxng/settings.yml](searxng/settings.yml)：启用哪些搜索引擎、每个引擎等多久。改完 `docker compose up -d searxng`
+- 不暴露端口，也不接入沙箱网络。沙箱通过 TCP 转发访问它：`SANDBOX_TCP_FORWARDS` 默认是 `8888=searxng:8080`，沙箱里就是 `http://sandbox-egress-proxy:8888`，`websearch` 从环境变量 `SANDBOX_TCP_FORWARDS` 里自动找到这个地址（也可以用 scope env 设 `SEARXNG_URL` 指向别的 SearXNG）
+- SearXNG 自己直接出网去请求搜索引擎，**不受沙箱白名单限制**；沙箱只能拿到搜索结果（标题、网址、摘要）
+- 搜到的网页要用 `webfetch` 打开，这一步走沙箱的白名单代理：网站不在白名单里会被拦下，`webfetch` 会报出原因，`exec` 的 `needs_user_action` 里也有。要让模型能读搜到的任意网页，需要放开白名单（`SANDBOX_EGRESS_ALLOWLIST=*`），或者用 `SANDBOX_EGRESS_APPROVABLE` 让用户逐个批准。注意 `webfetch` 用浏览器打开网页，网页附带的统计、广告脚本（常在别的域名上）被拦时也会进 `needs_user_action`，即使正文已经读到；白名单收得很紧时，业务后端不要把这些域名都弹给用户批准
+- 国内服务器上 Google、DuckDuckGo 等多半连不上，SearXNG 会在超时（`request_timeout`，默认 4 秒）后跳过它们，结果来自 bing、百度、搜狗、360；确定连不上的可以从 `settings.yml` 的 `keep_only` 里删掉，搜索会快一些
+- 搜索引擎会限流：短时间内搜太多次，某个引擎可能暂时没有结果（SearXNG 会暂停它一段时间），其他引擎不受影响
+- 生产环境由 `install.sh` 安装：`.env` 里 `COMPOSE_PROFILES=search` 时启动（离线安装默认不启动），配置在 `/opt/agent-sandbox/searxng/settings.yml`。Docker Hub 拉取慢时在 `.env` 里设 `SEARXNG_IMAGE` 换成镜像站地址
+
 `pip install` 会自动装到用户长期空间的 `/opt/user/.local`（根文件系统只读），这个 scope 下所有对话都能用。镜像里已预装常用的包，见 [runtime/requirements.txt](runtime/requirements.txt)。
 
 ### 用户命令
@@ -580,7 +592,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT）；story-video 是我们自己写的，渲染器用 [liustack/flipbook](https://github.com/liustack/flipbook)（MIT）。来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT）；story-video 是我们自己写的，渲染器用 [liustack/flipbook](https://github.com/liustack/flipbook)（MIT）；web-research 是我们自己写的，网页抓取用 [crawl4ai](https://github.com/unclecode/crawl4ai)（Apache-2.0），搜索用 [SearXNG](https://github.com/searxng/searxng)（AGPL-3.0，独立容器）。来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -601,6 +613,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [validate-data](runtime/skills/validate-data/SKILL.md) | 分析结果交付前核查口径、计算、样本偏差和结论 | 无（纯文档） |
 | [financial-statements](runtime/skills/financial-statements/SKILL.md) | 编制利润表、资产负债表、现金流量表，同比环比、预算与实际差异、勾稽校验 | pandas、xlsx 技能 |
 | [variance-analysis](runtime/skills/variance-analysis/SKILL.md) | 差异分析：量价、结构拆解，重要性判断，瀑布图和差异说明 | pandas、matplotlib |
+| [web-research](runtime/skills/web-research/SKILL.md) | 联网搜索和读网页：`websearch` 用自建的 SearXNG 搜索（不需要 API key），`webfetch` 打开网页（能读动态加载的页面），去掉导航和广告，正文转成 Markdown | SearXNG（compose 里的服务）、crawl4ai、Chromium |
 | [svg-creation](runtime/skills/svg-creation/SKILL.md) | 用代码画 SVG 图标、插画、示意图和 SVG 动画；`svgkit.py` 检查安全性并渲染成 PNG 预览，逐帧 SVG 合成 GIF | rsvg-convert（librsvg2-bin）、defusedxml、pillow |
 
 - 模型用 `ctx skills --search "<几个关键词>"` 搜索内置技能和用户技能（`/opt/user/skills`），`ctx skills` 列出全部，见 [docs/ctx.md](docs/ctx.md#技能skills)。提示词要求它处理文件、生成文档、多步任务前先搜一次

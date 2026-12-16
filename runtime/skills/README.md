@@ -38,6 +38,13 @@
 
 升级 flipbook：改 Dockerfile 里的版本号，读一遍新版的 `skills/flipbook/references/` 有没有改规则或命令（SKILL.md 里引用了 `story.md`、`rules.md`、`troubleshooting.md` 等），看 ffmpeg 兼容层还需不需要，然后构建镜像跑 `story-video/test.sh`（它会渲染模板作品、检查示例《三只小猪》）。
 
+`web-research` 是 agent-sandbox 自己写的（SKILL.md、`test.sh`；两个命令的代码在 `runtime/webtools/`），没有上游。它用到的第三方组件：
+
+- 网页抓取 crawl4ai：https://github.com/unclecode/crawl4ai ，PyPI 包 `crawl4ai` 0.9.6，Apache-2.0。装在镜像的系统 Python 里，复用 Playwright 的 Chromium（不跑 `crawl4ai-setup`）。`webfetch`（`runtime/webtools/webfetch.py`）只用它的 `AsyncWebCrawler`、`PruningContentFilter` 和 `DefaultMarkdownGenerator`
+- 搜索 SearXNG：https://github.com/searxng/searxng ，AGPL-3.0，作为独立容器和沙箱服务一起部署（docker-compose 的 `searxng` 服务，配置在仓库根目录的 `searxng/settings.yml`），没有修改它的代码。`websearch`（`runtime/webtools/websearch.py`）只调用它的 JSON 接口
+
+升级 crawl4ai：改 Dockerfile 里的版本号，确认它要求的 playwright 版本仍然兼容镜像里固定的版本（否则会另下一份浏览器），构建镜像跑 `web-research/test.sh`。升级 SearXNG：改 `docker-compose.yml` 和 `install.sh` 里的镜像 tag（两处一致），对比新版默认配置里引擎的名字有没有变（`keep_only` 里写错名字的引擎会被静默忽略）
+
 ### 改动
 
 脚本（`scripts/`、`LICENSE.txt`、模板和 schema）和上游一致，没有修改（下面写明的新增脚本除外）。改动的只有说明文档，修改过的文件开头都有注释说明：

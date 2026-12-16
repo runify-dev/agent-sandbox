@@ -12,8 +12,9 @@
 #   MIRROR=aliyun 安装 Docker 时使用阿里云镜像源（国内服务器）
 #   AGENT_SANDBOX_SKIP_PULL=1  不拉取镜像（离线安装：先用 docker load 导入镜像）
 #   AGENT_SANDBOX_IMAGE_PREFIX 镜像仓库前缀，默认 ghcr.io/runify-dev/，可改为自建的镜像仓库
+#   SEARXNG_IMAGE 网页搜索服务的镜像，默认 Docker Hub 上的 searxng/searxng，拉取慢时可换成镜像站（也可以写在 .env 里）
 #
-# 脚本只需要下载这一个文件，compose 配置内嵌在下面的 write_compose 中。
+# 脚本只需要下载这一个文件，compose 配置和 SearXNG 配置内嵌在下面的 write_compose、write_searxng_settings 中。
 #
 # 重复执行即为升级：保留已有的 .env（包括 API key），拉取新镜像并重启服务。
 set -euo pipefail
@@ -24,6 +25,8 @@ DATA_DIR="${DATA_DIR:-$INSTALL_DIR/data}"
 VERSION="${VERSION:-latest}"
 SANDBOX_BIND="${SANDBOX_BIND:-127.0.0.1}"
 SANDBOX_PORT="${SANDBOX_PORT:-8090}"
+# 要和 write_compose 里 searxng 服务的默认镜像一致
+SEARXNG_DEFAULT_IMAGE="searxng/searxng:2026.12.12-24d2ed53d"
 
 log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -70,7 +73,8 @@ services:
       SANDBOX_EGRESS_APPROVABLE: ${SANDBOX_EGRESS_APPROVABLE:-}
       SANDBOX_EGRESS_GRANT_TTL: ${SANDBOX_EGRESS_GRANT_TTL:-720h}
       SANDBOX_EGRESS_GRANT_MAX_TTL: ${SANDBOX_EGRESS_GRANT_MAX_TTL:-720h}
-      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-}
+      # 8888=searxng:8080 是给 websearch 用的搜索服务，自己配数据库等转发时把它一起写上
+      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-8888=searxng:8080}
       SANDBOX_PIP_INDEX_URL: ${SANDBOX_PIP_INDEX_URL:-}
       SANDBOX_NPM_REGISTRY: ${SANDBOX_NPM_REGISTRY:-}
       SANDBOX_SECRET_KEY: ${SANDBOX_SECRET_KEY:-}
@@ -95,6 +99,22 @@ services:
         max-size: 50m
         max-file: "3"
 
+  # 网页搜索（沙箱里的 websearch 命令用）：沙箱经上面的 TCP 转发访问，不暴露端口。
+  # .env 里 COMPOSE_PROFILES 含 search 时启动；配置在同目录的 searxng/settings.yml
+  searxng:
+    image: ${SEARXNG_IMAGE:-searxng/searxng:2026.12.12-24d2ed53d}
+    profiles: ["search"]
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
 networks:
   egress:
     name: agent-sandbox-egress
@@ -102,6 +122,69 @@ networks:
 COMPOSE
 }
 write_compose >"$INSTALL_DIR/docker-compose.yml"
+
+# SearXNG 配置：和仓库里的 searxng/settings.yml 相同。管理员可能改过（启用哪些搜索引擎），已有时不覆盖
+write_searxng_settings() {
+  cat <<'SEARXNG'
+# SearXNG 配置：给沙箱里的 websearch 命令用（见 README「网页搜索」）。
+# 在官方默认配置（searx/settings.yml）的基础上只改下面这些，其余保持默认。
+# 改完执行 docker compose up -d searxng 生效。
+use_default_settings:
+  engines:
+    # 只留这些通用网页搜索引擎。默认配置里还有几十个小众引擎，结果噪音大、拖慢响应。
+    # 国内的服务器上 google、duckduckgo、brave、startpage、mojeek 多半连不上，SearXNG 会在 request_timeout 后跳过它们，
+    # 不影响结果，只是每次搜索多等这么久；确定连不上可以从这里删掉
+    keep_only:
+      - bing
+      - baidu
+      - sogou
+      - 360search
+      - google
+      - duckduckgo
+      - brave
+      - startpage
+      - mojeek
+      - wikipedia
+
+general:
+  instance_name: agent-sandbox search
+
+search:
+  # websearch 用 JSON 接口
+  formats: [html, json]
+  safe_search: 0
+  autocomplete: ""
+
+server:
+  # 只在沙箱服务的内部网络里用，不对外：不开限流（开了要另配 valkey，还会把沙箱当成机器人拦掉）、不代理图片
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  # secret_key 由 docker-compose.yml 里的 SEARXNG_SECRET 覆盖
+
+outgoing:
+  # 每个搜索引擎最多等几秒。连不上的引擎会拖到这个时间才被跳过
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+
+engines:
+  # 下面几个在默认配置里是关着的，这里打开
+  - name: bing
+    disabled: false
+  - name: baidu
+    disabled: false
+  - name: sogou
+    disabled: false
+  - name: 360search
+    disabled: false
+  - name: google
+    disabled: false
+SEARXNG
+}
+mkdir -p "$INSTALL_DIR/searxng"
+if [ ! -f "$INSTALL_DIR/searxng/settings.yml" ]; then
+  write_searxng_settings >"$INSTALL_DIR/searxng/settings.yml"
+fi
 
 # 3. 配置：已有 .env 时只更新版本，其余保持不变
 ENV_FILE="$INSTALL_DIR/.env"
@@ -116,6 +199,13 @@ if [ -f "$ENV_FILE" ]; then
   if ! grep -q '^SANDBOX_SECRET_KEY=' "$ENV_FILE"; then
     echo "SANDBOX_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" >>"$ENV_FILE"
   fi
+  # 旧版本没有网页搜索：补上 SearXNG 的密钥；没写过 COMPOSE_PROFILES 时打开搜索（离线安装不打开）
+  if ! grep -q '^SEARXNG_SECRET=' "$ENV_FILE"; then
+    echo "SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >>"$ENV_FILE"
+  fi
+  if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE" && [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
+    printf '# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空\nCOMPOSE_PROFILES=search\n' >>"$ENV_FILE"
+  fi
 else
   log "生成配置 $ENV_FILE"
   umask 077
@@ -129,6 +219,9 @@ SANDBOX_BIND=$SANDBOX_BIND
 SANDBOX_PORT=$SANDBOX_PORT
 # 白名单代理允许访问的域名，* 表示所有公网
 SANDBOX_EGRESS_ALLOWLIST=pypi.org,files.pythonhosted.org,registry.npmjs.org
+# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空；离线安装默认不打开
+COMPOSE_PROFILES=$([ -n "${AGENT_SANDBOX_SKIP_PULL:-}" ] || echo search)
+SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 EOF
 fi
 chmod 600 "$ENV_FILE"
@@ -140,10 +233,20 @@ set -a
 . "$ENV_FILE"
 set +a
 RUNTIME_IMAGE="${AGENT_SANDBOX_IMAGE_PREFIX-ghcr.io/runify-dev/}agent-sandbox-runtime:${AGENT_SANDBOX_VERSION}"
+SEARXNG_IMAGE="${SEARXNG_IMAGE:-$SEARXNG_DEFAULT_IMAGE}"
+search_on() { case ",${COMPOSE_PROFILES:-}," in *,search,*) return 0 ;; *) return 1 ;; esac; }
 if [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
   log "拉取镜像（运行时镜像约 3GB，首次需要一些时间）"
-  docker compose pull
+  docker compose pull sandbox-server
   docker pull "$RUNTIME_IMAGE"
+  if search_on; then
+    docker pull "$SEARXNG_IMAGE" || true
+  fi
+fi
+# 搜索服务是可选的：镜像没拉下来（国内访问 Docker Hub 慢、离线安装）时这次先不启动它，不影响沙箱服务
+if search_on && ! docker image inspect "$SEARXNG_IMAGE" >/dev/null 2>&1; then
+  printf '\033[1;33mWARN:\033[0m 没有 %s 镜像，网页搜索（websearch）先不启动。可以在 .env 里设 SEARXNG_IMAGE 换成能拉到的镜像地址，或者 docker load 导入后重新执行本脚本\n' "$SEARXNG_IMAGE" >&2
+  export COMPOSE_PROFILES=
 fi
 log "启动服务"
 docker compose up -d

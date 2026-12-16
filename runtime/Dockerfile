@@ -194,6 +194,28 @@ RUN set -e; \
     rm -rf /tmp/flipbook; chmod -R a+rX /opt/flipbook; \
     flipbook --version
 
+# 联网搜索和读网页（内置技能 web-research）：
+# - websearch：调用和沙箱服务一起部署的 SearXNG（docker-compose 里的 searxng 服务，经 TCP 转发访问），只用 httpx
+# - webfetch：crawl4ai（unclecode/crawl4ai，Apache-2.0）用无界面 Chromium 打开网页，正文转 Markdown。
+#   它要求 playwright>=1.64，和上面的 1.66 兼容，所以直接用 /opt/ms-playwright 里的 headless shell，不跑 crawl4ai-setup 再下一份浏览器；
+#   同时固定 playwright 版本，避免被它的依赖升级。它还会装 patchright（Playwright 的反检测分支），自带的 Node.js 驱动删掉，
+#   和 Playwright 一样用 PLAYWRIGHT_NODEJS_PATH 指向镜像里的 Node
+# 放在镜像靠后的位置：改这里不会让前面配音模型、flipbook 字体这些下载慢的层重建
+# - CRAWL4AI_NO_CLOUD_NOTICE：不打印 crawl4ai 云服务的广告横幅（agent 自己写脚本用 crawl4ai 时也不会看到）
+ENV CRAWL4AI_NO_CLOUD_NOTICE=1
+RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} "crawl4ai==0.9.6" "playwright==1.66.*" \
+    && rm -f "$(python3 -c 'import os, patchright; print(os.path.dirname(patchright.__file__))')/driver/node" \
+    && python3 -c "import crawl4ai, patchright"
+COPY webtools/ /tmp/webtools/
+RUN set -e; site=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'); \
+    for n in websearch webfetch; do \
+        install -m 644 "/tmp/webtools/$n.py" "$site/$n.py"; \
+        printf '#!/bin/sh\nexec python3 -I -m %s "$@"\n' "$n" > "/usr/local/bin/$n"; \
+        chmod 755 "/usr/local/bin/$n"; \
+        "$n" --help >/dev/null; \
+    done; \
+    rm -rf /tmp/webtools
+
 # matplotlib 默认字体不支持中文，图表里的中文会显示成方块
 RUN printf 'font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
 ENV MATPLOTLIBRC=/etc/matplotlibrc

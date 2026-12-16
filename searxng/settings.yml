@@ -1,0 +1,53 @@
+# SearXNG 配置：给沙箱里的 websearch 命令用（见 README「网页搜索」）。
+# 在官方默认配置（searx/settings.yml）的基础上只改下面这些，其余保持默认。
+# 改完执行 docker compose up -d searxng 生效。
+use_default_settings:
+  engines:
+    # 只留这些通用网页搜索引擎。默认配置里还有几十个小众引擎，结果噪音大、拖慢响应。
+    # 国内的服务器上 google、duckduckgo、brave、startpage、mojeek 多半连不上，SearXNG 会在 request_timeout 后跳过它们，
+    # 不影响结果，只是每次搜索多等这么久；确定连不上可以从这里删掉
+    keep_only:
+      - bing
+      - baidu
+      - sogou
+      - 360search
+      - google
+      - duckduckgo
+      - brave
+      - startpage
+      - mojeek
+      - wikipedia
+
+general:
+  instance_name: agent-sandbox search
+
+search:
+  # websearch 用 JSON 接口
+  formats: [html, json]
+  safe_search: 0
+  autocomplete: ""
+
+server:
+  # 只在沙箱服务的内部网络里用，不对外：不开限流（开了要另配 valkey，还会把沙箱当成机器人拦掉）、不代理图片
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  # secret_key 由 docker-compose.yml 里的 SEARXNG_SECRET 覆盖
+
+outgoing:
+  # 每个搜索引擎最多等几秒。连不上的引擎会拖到这个时间才被跳过
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+
+engines:
+  # 下面几个在默认配置里是关着的，这里打开
+  - name: bing
+    disabled: false
+  - name: baidu
+    disabled: false
+  - name: sogou
+    disabled: false
+  - name: 360search
+    disabled: false
+  - name: google
+    disabled: false
