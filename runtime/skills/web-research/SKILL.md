@@ -1,6 +1,7 @@
 ---
 name: web-research
 description: "联网搜索和读网页：上网查资料、搜索最新消息和新闻、查政策法规、查产品价格和参数、查技术文档和报错、对比几家的说法、核实一个说法是不是真的；打开用户给的网址或链接，读出网页正文、总结网页、抓取网页内容、爬取文章、把网页存成 Markdown。websearch 命令用自建的 SearXNG 搜索（不需要 API key），webfetch 命令用 crawl4ai 和无界面 Chromium 打开网页并提取正文（能读动态加载的页面）。Web search and web page reading: search the web without API keys, fetch URLs and extract clean Markdown."
+related: pdf, docx, xlsx
 ---
 <!--
 agent-sandbox 自己写的技能。websearch（runtime/webtools/websearch.py）调用和沙箱服务一起部署的 SearXNG；

@@ -1,11 +1,12 @@
 ---
 name: build-dashboard
 description: "做数据大屏、仪表盘、看板、交互式报表：KPI 卡片、多个图表、筛选器、可排序明细表，生成一个断网也能打开的 HTML 文件。 Build an interactive HTML dashboard with charts, filters, and tables. Use when creating an executive overview with KPI cards, turning query results into a shareable self-contained report, building a team monitoring snapshot, or needing multiple charts with filters in one browser-openable file."
+related: xlsx, docx, pptx, data-visualization
 argument-hint: "<description> [data source]"
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 data 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/data/skills/build-dashboard），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；模板字体加了中文字体；第 7 步的「在浏览器打开」改成内嵌图表库、webshot 截图检查、上传；新增 scripts/inline_assets.py 和 assets/（Chart.js 4.5.1、chartjs-adapter-date-fns 3.0.0 及其内含的 date-fns，均为 MIT，与模板的 SRI 哈希一致）；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；模板字体加了中文字体；第 7 步的「在浏览器打开」改成内嵌图表库、webshot 截图检查、上传；新增 scripts/inline_assets.py 和 assets/（Chart.js 4.5.1、chartjs-adapter-date-fns 3.0.0 及其内含的 date-fns，均为 MIT，与模板的 SRI 哈希一致）；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # /build-dashboard - Build Interactive Dashboards
@@ -934,7 +935,7 @@ function renderTablePage(data, page, pageSize = 50) {
 - **数据从哪来**：没有 MCP 连接器，上文"已连接数据仓库"的分支不适用。数据来自用户上传到 `/opt/workspace` 的文件（Excel 用 `pandas.read_excel`，CSV 注意 `encoding="utf-8-sig"` 或 `gbk`），或者用预装的客户端连数据库（`psql`、`mysql`、`sqlite3`、`duckdb`，Python 里用 SQLAlchemy、`duckdb`）；能不能连上取决于沙箱的网络白名单，连不上就请用户导出文件。大文件、多表关联优先用 DuckDB 直接查 CSV / Excel / Parquet。
 - **已预装**：pandas、numpy、scipy、scikit-learn、sympy、matplotlib（已配中文字体）、seaborn、plotly、duckdb、openpyxl。不要安装任何东西。
 - **中文**：用户用中文提问时，报告、图表标题、坐标轴、图例都用中文；金额写清单位（元、万元、亿元）。
-- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能。
+- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能，汇报 PPT 用 pptx 技能（PPT 里的柱形、折线、饼图用它的 `charts.js` 生成原生图表，不在这里画成图片）。
 - **图表库离线化**：沙箱和很多内网不能访问 CDN。照上文模板写好 HTML（Chart.js 仍按模板从 jsdelivr 引用）后，运行
   `python3 /opt/skills/build-dashboard/scripts/inline_assets.py dashboard.html`，它把 Chart.js 4.5.1 和日期适配器换成本技能 `assets/` 里的同版本副本（与模板里的 SRI 哈希一致）并内嵌进页面，生成的文件完全不依赖网络。脚本会列出页面里其余的外部资源（网络字体、外链图片等），把它们删掉或内嵌。
 - **截图检查（必须做）**：`webshot dashboard.html -o shot.png --full-page`，然后用读图工具看截图：图表是否都画出来了、数字和中文是否正常、布局有没有错位。`webshot` 会打印页面脚本错误和被拦下的外网资源，有脚本错误时退出码是 2——修好再交付。改筛选逻辑后也要再截一次。

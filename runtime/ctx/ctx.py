@@ -1159,11 +1159,15 @@ def reset(scope="session", confirm=False):
 #   内置  $CTX_SKILLS_DIR（默认 /opt/skills）    镜像自带，只读
 #   用户  $CTX_USER_ROOT/skills（/opt/user/skills）  模型给这个用户沉淀的，同名时覆盖内置
 # 每次现读 SKILL.md，不建索引：技能只有几十个，读一遍很快，而且永远和文件一致。
+# frontmatter 可以有 related：做这类任务时常要配合的其他技能（逗号分隔的技能名）。模型搜技能用的是用户原话里的词，
+# 搜不到"做 PPT 还要用的图表、配色技能"，所以由写技能的人在这里声明，搜索结果里列出来；
+# 怎么配合写在正文里（--check 要求 related 里的每个名字正文都提到、而且技能确实存在）。
 
 SKILL_FILE = "SKILL.md"
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SKILL_DESC_MAX = 400
 SKILL_REL_CUTOFF = 0.25   # 低于最高分这个比例的搜索结果丢弃
+SKILL_RELATED_SPLIT = re.compile(r"[\s,，、;；]+")
 
 
 def _builtin_skills_dir():
@@ -1209,7 +1213,7 @@ def _unquote(v):
 def _read_skill(d, source):
     name = os.path.basename(d.rstrip("/"))
     info = {"name": name, "description": "", "source": source, "dir": d,
-            "skill_md": os.path.join(d, SKILL_FILE), "problems": [], "body": ""}
+            "skill_md": os.path.join(d, SKILL_FILE), "problems": [], "body": "", "related": []}
     try:
         with open(info["skill_md"], "r", encoding="utf-8", errors="replace") as f:
             text = f.read(256 * 1024)
@@ -1231,6 +1235,13 @@ def _read_skill(d, source):
             info["problems"].append("frontmatter 缺少 description")
     if not SKILL_NAME_RE.match(name):
         info["problems"].append("目录名要用小写字母、数字和短横线")
+    related = [r for r in SKILL_RELATED_SPLIT.split(_unquote(meta.get("related")).strip("[]")) if r]
+    for r in related:
+        if r == name:
+            info["problems"].append("related 里写了自己")
+        elif not SKILL_NAME_RE.match(r):
+            info["problems"].append("related 里的「%s」不是技能名（用逗号分隔技能目录名）" % r)
+    info["related"] = list(dict.fromkeys(r for r in related if r != name and SKILL_NAME_RE.match(r)))
     # 显示时截断，搜索打分用完整描述（官方技能的英文描述很长，截掉的部分也要能搜到）
     info["description_full"] = desc
     info["description"] = desc if len(desc) <= SKILL_DESC_MAX else desc[:SKILL_DESC_MAX - 1] + "…"
@@ -1321,17 +1332,31 @@ def skills(search=None, k=5, source="all"):
                      matched=sorted({t for t in matched if not (len(t) == 1 and _CJK_RE.match(t))})[:8])
             out.append(s)
         items = out
+    # related 只留实际存在的技能（用户技能可以引用内置技能），找不到的不列
+    known = {s["name"] for s in _all_skills("all")} if any(s["related"] for s in items) else set()
     for s in items:
         s.pop("body", None)
         s.pop("description_full", None)
         s.setdefault("overrides", False)
+        s["related"] = [r for r in s["related"] if r in known]
     return {"query": search or None, "skills": items, "total": total,
             "builtin_dir": _builtin_skills_dir(), "user_dir": _user_skills_dir()}
 
 
 def check_skills(root=None):
-    """严格检查一个技能目录（默认内置目录），返回 [(技能名, 问题)]。构建镜像时用。"""
-    return [(s["name"], p) for s in _scan_skills(root or _builtin_skills_dir(), "builtin") for p in s["problems"]]
+    """严格检查一个技能目录（默认内置目录），返回 [(技能名, 问题)]。构建镜像时用。
+    除了 frontmatter，还查 related：每个名字都要是这个目录里的技能，并且正文里提到它（写了怎么配合）。"""
+    items = _scan_skills(root or _builtin_skills_dir(), "builtin")
+    names = {s["name"] for s in items}
+    out = []
+    for s in items:
+        out += [(s["name"], p) for p in s["problems"]]
+        for r in s["related"]:
+            if r not in names:
+                out.append((s["name"], "related 里的「%s」不是这个目录里的技能" % r))
+            elif not re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(r), s["body"]):
+                out.append((s["name"], "related 里有「%s」，但正文没提到它：要写清楚什么时候用、产出怎么接进来" % r))
+    return out
 
 
 _SKILL_SOURCE = {"builtin": "内置", "user": "用户"}
@@ -1348,6 +1373,8 @@ def _fmt_skill(s, show_score=False):
         head += "（%s）" % "，".join(tags)
     head += "：" + (s["description"] or "（没有描述）")
     lines = [head, "  " + s["skill_md"]]
+    if s.get("related"):
+        lines.append("  常配合：%s（哪一步用、产出怎么接，见上面这个 SKILL.md 里的说明；用到哪个再读哪个）" % "、".join(s["related"]))
     if s.get("problems"):
         lines.append("  ⚠ " + "；".join(s["problems"]))
     return "\n".join(lines)

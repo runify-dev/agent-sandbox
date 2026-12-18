@@ -436,6 +436,26 @@ class TestSkills(Base):
             ("nofm", "SKILL.md 开头没有 frontmatter（--- name / description ---）"),
         ]))
 
+    def test_related(self):
+        # related：搜到一个技能时列出它常配合的技能；--check 要求名字存在、正文提到它
+        self.mk(self.builtin, "deck", "", raw="---\nname: deck\ndescription: 做幻灯片 PPT\n"
+                "related: data-profile、md-to-pdf, nosuch\n---\n图表数据先用 data-profile 摸清结构\n")
+        res = ctx.skills("幻灯片 PPT")
+        self.assertEqual(self.names(res), ["deck"])
+        self.assertEqual(res["skills"][0]["related"], ["data-profile", "md-to-pdf"])   # 不存在的不列
+        self.assertIn("常配合：data-profile、md-to-pdf", ctx._skills_text(res))
+        self.assertEqual(ctx.skills("ffill")["skills"][0]["related"], [])
+        self.assertEqual(sorted(ctx.check_skills()), sorted([
+            ("deck", "related 里的「nosuch」不是这个目录里的技能"),
+            ("deck", "related 里有「md-to-pdf」，但正文没提到它：要写清楚什么时候用、产出怎么接进来"),
+        ]))
+        # 用户技能可以引用内置技能；写自己、写非法名字要报
+        user_skills = os.path.join(self.user_root, "skills")
+        self.mk(user_skills, "weekly", "", raw="---\nname: weekly\ndescription: 周报\nrelated: [deck, weekly, Bad_Name]\n---\n")
+        mine = ctx.skills("周报")["skills"][0]
+        self.assertEqual(mine["related"], ["deck"])
+        self.assertEqual(sorted(mine["problems"]), ["related 里写了自己", "related 里的「Bad_Name」不是技能名（用逗号分隔技能目录名）"])
+
     def test_no_dirs(self):
         os.environ["CTX_SKILLS_DIR"] = os.path.join(self.base, "missing")
         self.assertEqual(ctx.skills()["skills"], [])

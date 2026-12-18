@@ -1,11 +1,12 @@
 ---
 name: theme-factory
 description: "主题配色和字体搭配：10 套预设主题（配色方案、色板、标题和正文字体），给 PPT、Word、报告、网页、海报统一风格、换配色，也能按描述生成新主题。 Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been creating, or can generate a new theme on-the-fly."
+related: pptx, docx
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 theme-factory 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/theme-factory），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；theme-showcase.pdf 和 themes/ 改成绝对路径；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述（ctx skills 搜索用）；theme-showcase.pdf 和 themes/ 改成绝对路径；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
 -->
 
 

@@ -1,6 +1,7 @@
 ---
 name: svg-creation
 description: "用代码画 SVG 矢量图：图标、Logo、插画、示意图、徽章、海报元素，以及 SVG 动画（描边动画、加载动画、形状变形、沿路径运动、呼吸灯、波浪），检查并渲染成 PNG 预览，也能把逐帧 SVG 合成 GIF 动图。 Create handcrafted static SVG graphics and performant SVG animations — icons, illustrations, loaders, path-draw effects, morphing shapes, and motion paths. Load when the user asks to create SVG, draw an SVG icon, animate an SVG, make an SVG loader, path animation, shape morph, animated logo, line drawing effect, or improve trashy AI-generated SVG. Also triggers on 'SVG animation', 'SMIL', 'stroke-dashoffset', 'vector illustration', or 'self-contained animated SVG'."
+related: slack-gif-creator
 license: MIT
 metadata:
   author: dvy1987
@@ -18,7 +19,7 @@ metadata:
 ---
 <!--
 本文件改编自 dvy1987/agent-loom 的 svg-creation 技能（https://github.com/dvy1987/agent-loom/tree/54960e6b73986113709765f8515650589be64198/.agents/skills/svg-creation），MIT License，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 改成单行并在前面加了中文描述（ctx skills 搜索用）；删去了调用原仓库其他技能（design-system）和
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 改成单行并在前面加了中文描述（ctx skills 搜索用）；删去了调用原仓库其他技能（design-system）和
 写原项目日志（docs/skill-outputs）的步骤；位图转矢量改成说明沙箱里没有 vtracer/Potrace；Step 6 加了 svgkit.py 检查；
 Step 7 改成保存到 output/ 并上传；末尾加了"agent-sandbox 补充说明"一节。references/github-safe-smil.md 的 DNA 示例补上了缺少的 xmlns:xlink 声明，references/ 下其余内容未改。新增 scripts/svgkit.py 和 test.sh。
 -->

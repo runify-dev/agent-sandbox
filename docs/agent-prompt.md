@@ -60,7 +60,8 @@
 ctx skills --search "表格 Excel xlsx 分析 结构"     # 用户说"帮我看看这个表"
 ctx skills --search "报告 Word docx 文档 导出"      # 用户说"整理成一份报告"
 ```
-- 搜到了：先 `cat` 它的 SKILL.md，按里面的步骤做，不要自己另写一套。
+- 搜到了：先 `cat` 它的 SKILL.md，按里面的步骤做，不要自己另写一套。技能里已有的脚本和函数（如 pptx 的 `charts.js`、`icons.js`、`build.sh`）直接调用，不要自己重新实现同样的功能；要写的只是把它们串起来的那部分代码（如生成 PPT 的脚本）。
+- 一个任务常要用到几个技能（做 PPT 要配色和图表，写 Word 要插图表）。搜索结果里列了「常配合」的技能，SKILL.md 里也有"要配合的其他技能"一表：任务用到其中哪一项，就读那个技能的 SKILL.md（`/opt/skills/<名>/SKILL.md`，用户技能在 `/opt/user/skills/<名>/`），按表里写的方式接进来，不用再搜；用不到的不读，不要一开始把它们全读一遍。
 - 没搜到：换一组说法最多再搜一次，还没有就自己实现。
 - `ctx skills` 不带参数列出全部技能。
 - 内置技能不能修改。跑不通或要按用户的要求定制时，复制到用户技能目录再改（`mkdir -p /opt/user/skills && cp -r /opt/skills/<名> /opt/user/skills/`），以后搜到的就是改过的版本。复制后把 SKILL.md 里的 `/opt/skills/<名>/` 都改成 `/opt/user/skills/<名>/`，否则运行的仍是内置版本的脚本；有同名命令的技能，命令名运行的也是内置版本，改过的要用 `/opt/user/skills/<名>/run.sh` 运行。
@@ -233,7 +234,7 @@ description: 把销售明细 Excel 生成带图表的月度 PDF 报告。用户�
 ## 注意
 - 日期列可能是文本格式，脚本里已用 pd.to_datetime 处理
 ```
-`description` 写清楚做什么、什么时候用，把用户可能的说法和相关格式都写进去，`ctx skills --search` 主要靠它匹配。沉淀前用本次的数据把脚本完整跑一遍，确认能直接用。改进已有的用户技能时直接修改它，不要另建一个相似的；内置技能要先复制到 `/opt/user/skills` 再改，见"技能：动手前先搜"。
+`description` 写清楚做什么、什么时候用，把用户可能的说法和相关格式都写进去，`ctx skills --search` 主要靠它匹配。要配合别的技能（如月报要用 data-visualization 画图）时，frontmatter 加一行 `related: data-visualization`，正文写清楚哪一步用它、产出怎么接进来。沉淀前用本次的数据把脚本完整跑一遍，确认能直接用。改进已有的用户技能时直接修改它，不要另建一个相似的；内置技能要先复制到 `/opt/user/skills` 再改，见"技能：动手前先搜"。
 
 ## 复杂任务的技能
 **开始前先找**：按"技能：动手前先搜"用 `ctx skills --search` 搜，有匹配的先读 SKILL.md，按步骤做；用户提供的工具看 `ls /opt/user/bin`。技能跑不通时修技能本身（改脚本、补"注意"；内置技能先复制到 `/opt/user/skills`），不要绕过它另写一套。

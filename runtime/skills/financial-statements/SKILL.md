@@ -1,11 +1,12 @@
 ---
 name: financial-statements
 description: "财务报表编制：利润表、资产负债表、现金流量表，环比同比对比、预算与实际差异、关键财务指标汇总、期末调整。 Generate financial statements (income statement, balance sheet, cash flow) with period-over-period comparison and variance analysis. Use when preparing a monthly or quarterly P&L, closing the books and need to flag material variances, comparing actuals to budget, building a financial summary for leadership review, or looking up GAAP presentation requirements and period-end adjustments."
+related: xlsx, docx, data-visualization, pdf
 argument-hint: "<frequency> <period>"
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 finance 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/finance/skills/financial-statements），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # /financial-statements

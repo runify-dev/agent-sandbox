@@ -19,6 +19,9 @@
 //   legend: true / false     默认多系列和饼图显示、单系列不显示
 //   onDark: true             图表放在深色底上：文字换成浅色
 //   colors: ["accent2", …]  系列颜色，默认 accent1…accent6
+//   log: true                数值轴用对数刻度（以 10 为底；写数字如 log: 2 换底数）。只用于 column、bar、line，
+//                            所有值都要大于 0，否则直接报错。数据从个位数跨到几十万、线性轴上小值贴在底部看不见时用它，
+//                            标题里写明"对数刻度"；几条线贴得很近时标签会叠在一起，加 labels: false
 //
 // 默认用主题色（accent1…、tx1/tx2），所以 pres.writeFile() 之后要照常调用 applyTheme，颜色才是 THEME 里的颜色。
 "use strict";
@@ -58,7 +61,28 @@ function base(THEME, o) {
 	return out;
 }
 
-const SHORTHANDS = ["title", "format", "lineFormat", "labels", "legend", "onDark", "colors", "secondary"];
+const SHORTHANDS = ["title", "format", "lineFormat", "labels", "legend", "onDark", "colors", "secondary", "log"];
+const LOG_KINDS = ["column", "bar", "line"];
+
+// 对数轴：0 和负数在对数轴上没有位置，PowerPoint 会画错或报错，所以先查一遍；堆叠、饼图、组合图不支持
+function logBaseOf(kind, data, o) {
+	const base = o.log === true ? 10 : o.log || o.valAxisLogScaleBase;
+	if (!base) return null;
+	if (!LOG_KINDS.includes(kind)) {
+		throw new Error(`addChart：对数轴（log）只支持 ${LOG_KINDS.join("、")}，${kind} 不行。组合图拆成两张图，或者改画比值、百分比`);
+	}
+	if (!Number.isFinite(base) || base < 2 || base > 1000) throw new Error(`addChart：对数轴的底数要在 2 到 1000 之间，现在是 ${JSON.stringify(base)}`);
+	for (const s of data) {
+		(s.values || []).forEach((v, i) => {
+			if (!(v > 0)) {
+				throw new Error(`addChart：对数轴上所有值都要大于 0，系列「${s.name}」的「${(s.labels || [])[i] ?? i}」是 ${v}。` +
+					"去掉这个点，或者不用对数轴（比如改画误差百分比）");
+			}
+		});
+	}
+	return base;
+}
+
 function rest(o) {
 	const r = structuredClone(o);
 	for (const k of SHORTHANDS) delete r[k];
@@ -72,7 +96,10 @@ function addChart(slide, pres, THEME, kind, data, opts = {}) {
 	const labels = o.labels !== false;
 	const C = pres.charts;
 
-	if (kind === "combo") return addCombo(slide, pres, THEME, data, o, colors, labels);
+	if (kind === "combo") {
+		if (o.log || o.valAxisLogScaleBase) logBaseOf(kind, data, o);
+		return addCombo(slide, pres, THEME, data, o, colors, labels);
+	}
 	if (!Array.isArray(data) || !data.length) throw new Error("addChart：data 要是系列数组 [{ name, labels, values }]");
 
 	const series = data.length;
@@ -114,6 +141,8 @@ function addChart(slide, pres, THEME, kind, data, opts = {}) {
 	else if (o.legend === false) opt.showLegend = false;
 
 	Object.assign(opt, rest(o));
+	const logBase = logBaseOf(kind, data, o);
+	if (logBase) opt.valAxisLogScaleBase = logBase;
 	// 堆叠图上 outEnd 会写坏文件：改成 ctr
 	if (/^(stacked|percent)/.test(kind) && !["ctr", "inEnd", "inBase"].includes(opt.dataLabelPosition)) {
 		console.warn(`addChart：堆叠图的 dataLabelPosition 只能是 ctr / inEnd / inBase，已把 ${JSON.stringify(opt.dataLabelPosition)} 改成 ctr`);

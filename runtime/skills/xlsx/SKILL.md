@@ -1,11 +1,12 @@
 ---
 name: xlsx
 description: "创建、读取、编辑、修复 Excel 表格（.xlsx / .xlsm / .csv / .tsv）：生成带公式、格式、图表的表格，清洗整理数据，修改用户上传的表格，公式重算和错误检查（recalc），财务模型，表格格式转换。交付物是 Excel 表格文件时使用。 Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \'the xlsx in my downloads\') — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved."
+related: explore-data, analyze, financial-statements, variance-analysis, pdf, data-visualization, web-research
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 xlsx 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/xlsx），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/xlsx/ 下的绝对路径；
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；补充说明末尾加了“要配合的其他技能”一表；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/xlsx/ 下的绝对路径；
 "依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
 -->
 
@@ -121,3 +122,14 @@ lone edited cell mid-row is the commonest silent error · guard denominators tha
 - **中文表格**：上文要求用 Arial / Times New Roman，中文用户没指定时，中文内容可以用 `微软雅黑` 或 `等线`（`Font(name="微软雅黑")`），数字列仍可用 Arial。
 - **读取用户上传的表格**：中文 Excel 常见标题行在表头上方、合并单元格、数字存成文本、最后一行是合计。先用 `markitdown` 或 pandas（`header=None` 看前几行）摸清结构再写处理脚本。CSV 可能是 GBK 编码：`pd.read_csv(path, encoding="gb18030")`。
 - `recalc.py` 的 JSON 里 `status` 是 `errors_found` 时退出码也是 0，一定要看 JSON 内容。
+- **要配合的其他技能**：做 Excel 常要用到下面这些技能，用到哪个再读它的 `SKILL.md`（`/opt/skills/<技能名>/SKILL.md`），不用的不读。它们产出的中间文件（图片、数据）放在 `assets/` 或 `scripts/` 下，不要放进 `output/`，否则会被当成交付文件。
+
+  | 需要 | 技能 | 怎么接到 Excel 里 |
+  |---|---|---|
+  | 表格里的图表 | （本技能） | 用 openpyxl 原生图表（上文写了要设的选项），能跟数据联动；**不要**用 matplotlib 画成图片插进表格 |
+  | 拿到一份陌生的表，先摸清结构和数据质量 | `explore-data` | 先摸清表头行、合并单元格、空值和异常值，再写处理脚本 |
+  | 要回答"为什么变了""哪组更好"这类问题 | `analyze` | 结论写进单独的"说明"工作表；表格本身仍按本技能写公式、格式 |
+  | 财务报表、预算与实际差异 | `financial-statements`、`variance-analysis` | 按它们的科目口径、勾稽关系和差异拆解组织表格，再用本技能写公式和格式 |
+  | PDF 里的表格要转成 Excel | `pdf` | 用 pdf 技能里的 pdfplumber 提取表格，再按本技能整理格式、写公式、`recalc.py` 检查 |
+  | 用户只要单独的图表图片，或 Excel 没有的图表类型 | `data-visualization` | 画成 PNG 单独交付，不往表格里插 |
+  | 要从网上查数据填表 | `web-research` | 查到的数字填进表格，来源写在单独一列或"说明"工作表里 |

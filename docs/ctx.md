@@ -107,7 +107,8 @@
 - `ctx skills`：列出全部，内置和用户的分开显示。`--source builtin|user` 只看一处，`builtin` 也列出被用户覆盖的内置技能
 - `ctx skills --search "表格 Excel xlsx 分析"`（也可以不写 `--search`）：任意一个词命中就算，按 BM25 打分，名字 ×3、描述 ×2、正文 ×1，只命中单个汉字不算，返回最相关的 `-k` 个（默认 5）。不做语义理解：由模型把用户的问题改写成多个关键词（同义词、中英文、文件格式），提示词里有要求
 - 每次现读 `SKILL.md`，不建索引，增删技能马上生效
-- `ctx skills --check [目录]`：严格检查（默认内置目录），缺 `SKILL.md`、缺 frontmatter / `name` / `description`、`name` 和目录名不一致、目录名不是小写短横线，都报出来并返回 1。构建镜像时对 `/opt/skills` 运行。列出和搜索时不严格，用户技能有问题也照样列出，并附上问题
+- frontmatter 可以写 `related`：做这类任务时常要配合的其他技能，逗号分隔的技能名（如 pptx 的 `related: theme-factory, data-visualization, …`）。模型搜技能用的是用户原话里的词，搜不到"做 PPT 还要用的配色、图表技能"，所以由写技能的人声明。搜索和列出时每个技能下多一行"常配合：…"（只列实际存在的技能，用户技能可以引用内置技能），JSON 里是 `related` 数组。什么时候用、产出怎么接进来写在正文里
+- `ctx skills --check [目录]`：严格检查（默认内置目录），缺 `SKILL.md`、缺 frontmatter / `name` / `description`、`name` 和目录名不一致、目录名不是小写短横线、`related` 里的技能不存在或正文没提到它（没写怎么配合），都报出来并返回 1。构建镜像时对 `/opt/skills` 运行。列出和搜索时不严格，用户技能有问题也照样列出，并附上问题
 
 ## 测试
 

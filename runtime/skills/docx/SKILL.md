@@ -1,11 +1,12 @@
 ---
 name: docx
 description: "创建、读取、编辑 Word 文档（.docx / .dotx）：生成排版规范的报告、方案、总结、合同、公文、信函（目录、标题、页码、页眉页脚、表格、图片），修改用户上传的 Word（改内容、查找替换、插图片），修订（track changes）、批注、接受修订，doc 转 docx，读取 Word 内容。用户要 Word、docx、文档、报告的 Word 版时使用。 Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation."
+related: data-visualization, svg-creation, theme-factory, analyze, web-research, pdf, xlsx
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 docx 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/docx），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/docx/ 下的绝对路径；
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；补充说明末尾加了“要配合的其他技能”一表；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/docx/ 下的绝对路径；
 "依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
 -->
 
@@ -115,3 +116,14 @@ The script writes `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `co
   } } } }
   ```
   标题样式（heading1 …）也要各自写同样形式的 `font`。用户没指定时：正文 宋体 + Arial / Times New Roman，标题 黑体。
+- **要配合的其他技能**：写 Word 常要用到下面这些技能，用到哪个再读它的 `SKILL.md`（`/opt/skills/<技能名>/SKILL.md`），不用的不读。它们产出的中间文件（图片、数据）放在 `assets/` 或 `scripts/` 下，不要放进 `output/`，否则会被当成交付文件。
+
+  | 需要 | 技能 | 怎么接到 Word 里 |
+  |---|---|---|
+  | 图表 | `data-visualization` | Word 这里没有可用的原生图表：用 matplotlib 画成 PNG（宽约 6.3 英寸、`dpi=200`，中文字体按它的说明）存到 `assets/`，用 `ImageRun` 插入（要写 `type: "png"`），宽度不超过版心 |
+  | 流程图、架构图、示意图 | `svg-creation` | 画好 SVG 后用 `svgkit.py check 图.svg --width 1600 -o assets/图.png` 渲染成 PNG 再插入 |
+  | 配色 | `theme-factory` | 主题色用在标题样式、表头底纹（`shading.fill`）、强调文字上，不带 `#`；字体按它的中文对照 |
+  | 用户上传了 Excel、CSV，要写成分析报告 | `analyze` | 先算出结论和数字写进 `scripts/data.json`，生成脚本里的数字都从这个文件来；同一段计算不要反复运行 |
+  | 查资料、政策、最新数据 | `web-research` | 查到的事实写进正文，出处放脚注或文末"参考资料" |
+  | 素材是 PDF | `pdf` | 用它读出 PDF 的文字和表格。Word 转 PDF 直接用本技能的 `soffice.py`，不需要 pdf 技能 |
+  | 明细数据要单独交付 Excel | `xlsx` | Word 里只放汇总表，完整明细按 xlsx 技能做成 Excel 一起交付 |

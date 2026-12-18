@@ -1,11 +1,12 @@
 ---
 name: validate-data
 description: "分析结果核查：分析报告交付前检查口径、计算和汇总是否正确、样本有没有偏差、结论有没有数据支撑、图表是否误导。 QA an analysis before sharing -- methodology, accuracy, and bias checks. Use when reviewing an analysis before a stakeholder presentation, spot-checking calculations and aggregation logic, verifying a SQL query's results look right, or assessing whether conclusions are actually supported by the data."
+related: xlsx, docx, pptx, data-visualization, build-dashboard
 argument-hint: "<analysis to review>"
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 data 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/data/skills/validate-data），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # /validate-data - Validate Analysis Before Sharing
@@ -393,4 +394,4 @@ Output:
 - **数据从哪来**：没有 MCP 连接器，上文"已连接数据仓库"的分支不适用。数据来自用户上传到 `/opt/workspace` 的文件（Excel 用 `pandas.read_excel`，CSV 注意 `encoding="utf-8-sig"` 或 `gbk`），或者用预装的客户端连数据库（`psql`、`mysql`、`sqlite3`、`duckdb`，Python 里用 SQLAlchemy、`duckdb`）；能不能连上取决于沙箱的网络白名单，连不上就请用户导出文件。大文件、多表关联优先用 DuckDB 直接查 CSV / Excel / Parquet。
 - **已预装**：pandas、numpy、scipy、scikit-learn、sympy、matplotlib（已配中文字体）、seaborn、plotly、duckdb、openpyxl。不要安装任何东西。
 - **中文**：用户用中文提问时，报告、图表标题、坐标轴、图例都用中文；金额写清单位（元、万元、亿元）。
-- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能。
+- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能，汇报 PPT 用 pptx 技能（PPT 里的柱形、折线、饼图用它的 `charts.js` 生成原生图表，不在这里画成图片）。

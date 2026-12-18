@@ -1,11 +1,12 @@
 ---
 name: pdf
 description: "处理 PDF 文件：读取和提取文字、表格、图片，合并、拆分、旋转、加水印、加密解密，用 reportlab 生成 PDF，填写 PDF 表单，扫描件 OCR（中文 chi_sim）。用户提到 PDF 文件或要生成 PDF 时使用。 Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill."
+related: docx, data-visualization, theme-factory, canvas-design, xlsx, analyze
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 pdf 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/pdf），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pdf/ 下的绝对路径；
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；补充说明末尾加了“要配合的其他技能”一表；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pdf/ 下的绝对路径；
 "依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
 -->
 
@@ -343,3 +344,13 @@ with open("encrypted.pdf", "wb") as output:
 - **命令行**：`qpdf`、`pdftotext`、`pdfimages`、`pdftoppm` 可用；`pdftk` 没有安装，用 qpdf 或 pypdf 代替。
 - **没有 PyMuPDF（fitz）**，不要安装；渲染页面用 `pdftoppm` 或 pypdfium2。
 - REFERENCE.md 里 pdf-lib 的例子是 ESM 写法（`import { PDFDocument } from 'pdf-lib'`），在这里改成 `const { PDFDocument } = require('pdf-lib')`。
+- **要配合的其他技能**：生成 PDF 常要用到下面这些技能，用到哪个再读它的 `SKILL.md`（`/opt/skills/<技能名>/SKILL.md`），不用的不读。它们产出的中间文件（图片、数据）放在 `assets/` 或 `scripts/` 下，不要放进 `output/`，否则会被当成交付文件。
+
+  | 需要 | 技能 | 怎么接到 PDF 里 |
+  |---|---|---|
+  | 排版复杂的报告（目录、页眉页脚、多级标题、长表格） | `docx` | 先按 docx 技能做成 Word，再用 `soffice.py --convert-to pdf` 转 PDF，比用 reportlab 手排省事 |
+  | 图表 | `data-visualization` | 用 matplotlib 画成 PNG（`dpi=200`）存到 `assets/`，reportlab 里用 `platypus.Image(路径, width, height)` 插入，宽度不超过页面可用宽度 |
+  | 配色 | `theme-factory` | 颜色用在标题、表头底纹、强调文字上；中文字体只有文泉驿，按上文注册 |
+  | 海报、封面、宣传单这类视觉作品 | `canvas-design` | 直接按它的步骤输出 PDF，不用本技能排版 |
+  | PDF 里的表格要交付成 Excel | `xlsx` | 用上文的 pdfplumber 提取表格，再按 xlsx 技能写成规范的 Excel |
+  | 用户上传了数据，要做成 PDF 报告 | `analyze` | 先算出结论和数字写进 `scripts/data.json`，再排版 |

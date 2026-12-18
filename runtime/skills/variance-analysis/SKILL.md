@@ -1,11 +1,12 @@
 ---
 name: variance-analysis
 description: "差异分析：预算与实际、同比环比的差异拆解（量价、结构、人员）、重要性判断、瀑布图、差异原因说明文字。 Decompose financial variances into drivers with narrative explanations and waterfall analysis. Use when analyzing budget vs. actual, period-over-period changes, revenue or expense variances, or preparing variance commentary for leadership."
+related: xlsx, docx, data-visualization, pdf
 argument-hint: "<line item> <period> vs <comparison>"
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 finance 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/finance/skills/variance-analysis），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # Variance Analysis

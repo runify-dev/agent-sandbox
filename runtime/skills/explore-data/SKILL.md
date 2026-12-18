@@ -1,11 +1,12 @@
 ---
 name: explore-data
 description: "数据探查、数据概况：拿到一份新表格（Excel、CSV、数据库表）先摸清行列、空值、分布、重复和异常值，判断数据质量和能分析什么。 Profile and explore a dataset to understand its shape, quality, and patterns. Use when encountering a new table or file, checking null rates and column distributions, spotting data quality issues like duplicates or suspicious values, or deciding which dimensions and metrics to analyze."
+related: analyze, xlsx, docx, pptx, data-visualization, build-dashboard
 argument-hint: "<table or file>"
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 data 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/data/skills/explore-data），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；连接器（CONNECTORS.md）的提示改成本沙箱的数据来源说明；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # /explore-data - Profile and Explore a Dataset
@@ -335,5 +336,6 @@ When exploring an unfamiliar data environment:
 - **数据从哪来**：没有 MCP 连接器，上文"已连接数据仓库"的分支不适用。数据来自用户上传到 `/opt/workspace` 的文件（Excel 用 `pandas.read_excel`，CSV 注意 `encoding="utf-8-sig"` 或 `gbk`），或者用预装的客户端连数据库（`psql`、`mysql`、`sqlite3`、`duckdb`，Python 里用 SQLAlchemy、`duckdb`）；能不能连上取决于沙箱的网络白名单，连不上就请用户导出文件。大文件、多表关联优先用 DuckDB 直接查 CSV / Excel / Parquet。
 - **已预装**：pandas、numpy、scipy、scikit-learn、sympy、matplotlib（已配中文字体）、seaborn、plotly、duckdb、openpyxl。不要安装任何东西。
 - **中文**：用户用中文提问时，报告、图表标题、坐标轴、图例都用中文；金额写清单位（元、万元、亿元）。
-- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能。
+- **探查完接着分析**：摸清结构和数据质量后，用户要的是具体结论（为什么变化、哪组更好、趋势如何）时，接着按 analyze 技能做，探查时发现的表头行、口径和异常值处理方式直接沿用，不要重新探查一遍。
+- **交付**：结果文件（图片、Excel、HTML、Word）放在 `output/` 下并调用 `upload`。表格结果要交付成文件时用 xlsx 技能，报告用 docx 技能，图表用 data-visualization 技能，交互式看板用 build-dashboard 技能，汇报 PPT 用 pptx 技能（PPT 里的柱形、折线、饼图用它的 `charts.js` 生成原生图表，不在这里画成图片）。
 - **多个工作表**：Excel 有多个工作表时先列出所有 sheet（`pd.ExcelFile(path).sheet_names`）再逐个探查。

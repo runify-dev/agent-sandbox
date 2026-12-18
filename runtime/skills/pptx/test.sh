@@ -52,6 +52,15 @@ const THEME = { name: "测试主题", headFontFace: "Microsoft YaHei", bodyFontF
     addChart(slide, pres, THEME, kind, data, { x: 0.5, y: 0.9, w: 9, h: 4.4, title: `图表 ${kind}`,
       ...(kind === "stackedColumn" ? { dataLabelPosition: "outEnd" } : {}), ...(kind === "combo" ? { lineFormat: "0%" } : {}) });
   }
+  // log: true：跨几个数量级的数据用对数轴；有 0 或负数、或用在堆叠图上要报错
+  const fib = [{ name: "F(n)", labels: ["5", "10", "20", "30"], values: [5, 55, 6765, 832040] }];
+  const ls = pres.addSlide();  // 报错的两次调用也用这一页：报错发生在加图表之前，不会多出空页
+  addChart(ls, pres, THEME, "line", fib, { x: 0.5, y: 0.9, w: 9, h: 4.4, title: "对数刻度", log: true, format: "#,##0" });
+  const zero = [{ name: "差值", labels: ["甲", "乙"], values: [3, 0] }];
+  const e1 = (() => { try { addChart(ls, pres, THEME, "column", zero, { log: true }); } catch (e) { return e.message; } })();
+  if (!e1 || !e1.includes("「乙」")) throw new Error("charts.js 对数轴遇到 0 应该报错并指出是哪个点：" + e1);
+  const e2 = (() => { try { addChart(ls, pres, THEME, "stackedColumn", two, { log: true }); } catch (e) { return e.message; } })();
+  if (!e2 || !e2.includes("只支持")) throw new Error("charts.js 堆叠图用对数轴应该报错：" + e2);
   await pres.writeFile({ fileName: "汇报.pptx" });
   await applyTheme("汇报.pptx", THEME);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -60,7 +69,8 @@ node gen.js > log 2>&1 || fail "pptxgenjs 生成演示文稿（pptxgenjs、react
 
 sh "$s/build.sh" 汇报.pptx > log 2>&1 || fail "build.sh（validate.py 或渲染）没通过"
 n=$(grep -c '/preview/汇报/slide-.*\.jpg$' log) || true
-[ "$n" -eq 13 ] || fail "build.sh 应该打印 13 张图片路径，实际 $n"
+[ "$n" -eq 14 ] || fail "build.sh 应该打印 14 张图片路径，实际 $n"
+python3 -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.exit(0 if any('<c:logBase val=\"10\"/>' in z.read(n).decode() for n in z.namelist() if n.startswith('ppt/charts/chart')) else 1)" 汇报.pptx || fail "charts.js 的 log: true 没写出 <c:logBase>"
 sh "$s/build.sh" gen.js 汇报.pptx --no-render > log 2>&1 || fail "build.sh 带生成脚本时没通过"
 grep -q "改成 ctr" log || fail "charts.js 没有提示把堆叠图的 outEnd 改成 ctr"
 echo 'process.exit(0)' > nop.js
@@ -81,7 +91,7 @@ python3 "$s/thumbnail.py" 汇报.pptx thumbs > log 2>&1 || fail "thumbnail.py"
 
 python3 "$s/add_slide.py" 汇报.pptx slide1.xml -o added.pptx > log 2>&1 || fail "add_slide.py"
 python3 "$s/office/validate.py" added.pptx > log 2>&1 || fail "add_slide.py 的输出没通过 validate.py"
-python3 -I -c 'import zipfile,sys; n = [f for f in zipfile.ZipFile(sys.argv[1]).namelist() if f.startswith("ppt/slides/slide")]; assert len(n) == 14, n' added.pptx \
-    || fail "add_slide.py 之后应该有 14 页"
+python3 -I -c 'import zipfile,sys; n = [f for f in zipfile.ZipFile(sys.argv[1]).namelist() if f.startswith("ppt/slides/slide")]; assert len(n) == 15, n' added.pptx \
+    || fail "add_slide.py 之后应该有 15 页"
 
 echo "pptx ok"

@@ -1,11 +1,12 @@
 ---
 name: data-visualization
 description: "数据可视化、画图表：用 Python（matplotlib、seaborn、plotly）画折线图、柱状图、饼图、散点图、热力图、小多图，选对图表类型，配色和排版达到出版质量。 Create effective data visualizations with Python (matplotlib, seaborn, plotly). Use when building charts, choosing the right chart type for a dataset, creating publication-quality figures, or applying design principles like accessibility and color theory."
+related: pptx, xlsx, docx, build-dashboard
 user-invocable: false
 ---
 <!--
 本文件改编自 Anthropic 官方 knowledge-work-plugins 的 data 插件（https://github.com/anthropics/knowledge-work-plugins/tree/f25a35d97b8f776bae5361a19172c4d23b7694d6/data/skills/data-visualization），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述；样式代码里补了中文字体设置；plotly 示例的 fig.show() 改成 write_html(include_plotlyjs=True)；末尾加了「agent-sandbox 补充说明」。
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述；样式代码里补了中文字体设置；plotly 示例的 fig.show() 改成 write_html(include_plotlyjs=True)；末尾加了「agent-sandbox 补充说明」。
 -->
 
 # Data Visualization Skill

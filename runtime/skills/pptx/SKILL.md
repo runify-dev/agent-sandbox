@@ -1,13 +1,14 @@
 ---
 name: pptx
 description: "创建、读取、编辑 PPT 演示文稿（.pptx / .potx）：做幻灯片、汇报 PPT、路演 deck，套用模板，增删和调整幻灯片，提取 PPT 里的文字、表格、备注，演讲者备注。用户提到 PPT、幻灯片、演示文稿、deck 时使用。 Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user mentions \'deck,\' \'slides,\' \'presentation,\' or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. If a .pptx or .potx file needs to be opened, created, or touched, use this skill."
+related: theme-factory, data-visualization, svg-creation, canvas-design, analyze, explore-data, web-research, docx, pdf
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 pptx 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/pptx），Apache License 2.0，许可证见同目录 LICENSE.txt。
-agent-sandbox 的修改：description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pptx/ 下的绝对路径；
+agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pptx/ 下的绝对路径；
 "依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；图标、图表、渲染预览三处加了指向补充说明的括注；
-末尾加了"agent-sandbox 补充说明"一节（含新增脚本 icons.js、charts.js、build.sh 的用法）。正文其余内容未改。
+末尾加了"agent-sandbox 补充说明"一节（含新增脚本 icons.js、charts.js、build.sh 的用法，以及做 PPT 时要配合的其他技能）。正文其余内容未改。
 -->
 
 # PPTX creation, editing, and analysis
@@ -317,5 +318,21 @@ ls -1 "$PWD"/slide-*.jpg
            { x: 0.5, y: 1.3, w: 5.5, h: 3.6, title: "季度收入（万元）", format: "#,##0" });
   addChart(slide, pres, THEME, "combo", { bars: [收入系列], lines: [增长率系列] }, { x, y, w, h, format: "#,##0", lineFormat: "0%" });
   ```
-  种类：`column` `bar` `stackedColumn` `stackedBar` `percentColumn` `percentBar` `line` `area` `pie` `doughnut` `combo`（柱形 + 折线，折线默认走右侧第二根轴）。简写选项：`title`、`format`（数字格式）、`lineFormat`、`labels: false`、`legend`、`onDark: true`（深色底）、`colors`；pptxgenjs 的其他图表选项照写，会覆盖默认值。颜色用的是主题色，`pres.writeFile()` 之后照常 `applyTheme`。
+  种类：`column` `bar` `stackedColumn` `stackedBar` `percentColumn` `percentBar` `line` `area` `pie` `doughnut` `combo`（柱形 + 折线，折线默认走右侧第二根轴）。简写选项：`title`、`format`（数字格式）、`lineFormat`、`labels: false`、`legend`、`onDark: true`（深色底）、`colors`、`log: true`（对数轴）；pptxgenjs 的其他图表选项照写，会覆盖默认值。颜色用的是主题色，`pres.writeFile()` 之后照常 `applyTheme`。
   **PPT 里的图表不要用 matplotlib 画成图片再插入**（data-visualization 技能是给单独交付的图片和报告用的）：原生图表在 PowerPoint 里能改数据、跟主题变色，也省掉画图、看图、调整的来回。只有 PowerPoint 没有的图表类型（桑基图、网络图、地图等）才用图片。
+  **数据跨好几个数量级**（比如从 5 到 83 万）：线性轴上小值贴在底部看不见。三种办法选一种，不要为了"画得好看"反复换数据重算：
+  - 数值轴改成对数刻度：`addChart(slide, pres, THEME, "line", 系列, { …, log: true, title: "F(n) 与近似值（对数刻度）" })`。只支持 `column`、`bar`、`line`，所有值都要大于 0（有 0 或负数会直接报错并指出是哪个点），标题里写明"对数刻度"；几条线贴得很近时数据标签会叠在一起，加 `labels: false`；
+  - 改画比值或误差百分比（如"近似值相对误差 %"），这类数在同一个量级；
+  - 只取能讲清结论的一段范围，其余放进表格。
+  **图表和页面上的数字先算好再画**：用一个脚本算一次，结果写进 `scripts/data.json`，生成脚本里 `require("./data.json")`。同一段计算不要反复运行——结果已经在文件里了；算出来和预想的结论对不上时，照实画出来并在页面上说明，或者先告诉用户，不要换着参数一遍遍重算。
+- **要配合的其他技能**：做 PPT 常要用到下面这些技能，用到哪个再读它的 `SKILL.md`（`/opt/skills/<技能名>/SKILL.md`），不用的不读。它们产出的中间文件（图片、数据）放在 `assets/` 或 `scripts/` 下，不要放进 `output/`，否则会被当成交付文件。
+
+  | 需要 | 技能 | 怎么接到 PPT 里 |
+  |---|---|---|
+  | 配色和字体 | `theme-factory` | 选一套主题，把颜色填进 `THEME.colors`（`dk1`、`accent1`…，不带 `#`），中文字体按它的对照表；用户没指定风格时用上文 Color Palettes 就够，不必读 |
+  | 查资料、最新数据、核实事实 | `web-research` | `websearch` / `webfetch` 查到的数字和出处写进页面或备注，来源放在页脚小字 |
+  | 用户上传了 Excel、CSV，要做成汇报 | `analyze`（先摸数据用 `explore-data`） | 先算出结论和图表数据写进 `scripts/data.json`，再写生成脚本；PPT 里的图表仍用 `charts.js` |
+  | 素材是 Word、PDF | `docx`、`pdf` | 只用来读出文字、表格和图片，提炼成每页一个要点，不要整段搬上页面 |
+  | PowerPoint 没有的图表（桑基图、网络图、地图） | `data-visualization` | 画成 PNG（`dpi=200` 以上、背景和幻灯片一致）存到 `assets/`，`addImage` 插入；常见图表不要走这条路 |
+  | 插图、图标组合、流程示意图、Logo | `svg-creation` | 画好 SVG 后用 `svgkit.py check 图.svg --width 1600 -o assets/图.png` 渲染成 PNG 再 `addImage`；单个图标直接用上文的 `icons.js` |
+  | 封面主视觉、海报风大图 | `canvas-design` | 输出 PNG 存到 `assets/`，做封面或章节页的整页背景，文字仍用 `addText` 叠在上面，方便用户改 |
