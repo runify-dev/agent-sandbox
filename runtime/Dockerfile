@@ -67,13 +67,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # LaTeX：manim 的公式（MathTex / Tex）要用它编译，再用 dvisvgm 转成矢量图。
-# latex-extra 提供 manim 默认模板要的 standalone 宏包；中文不走 LaTeX（用 manim 的 Text + 文泉驿），所以不装 xelatex / ctex。
+# latex-extra 提供 manim 默认模板要的 standalone 宏包。
+# xetex + lang-chinese（xeCJK / ctex，约 230MB）让公式里能直接写中文和 ≠ − × 这类 Unicode 符号：
+# 模型很容易写出 MathTex(r"x=1，y=2")，只有 pdfLaTeX 时会编译失败，见下面的 manim-zh-tex。
 # libpangocairo 是 manimpango 渲染文字要的运行库
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         texlive-latex-base \
         texlive-latex-extra \
         texlive-fonts-recommended \
+        texlive-xetex \
+        texlive-lang-chinese \
         dvisvgm \
         libpangocairo-1.0-0 \
     && rm -rf /var/lib/apt/lists/*
@@ -118,6 +122,13 @@ RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} --find-links /tmp/m
         --only-binary manimpango,pycairo,moderngl "manim==0.22.*" \
     && rm -rf /tmp/manim-wheels \
     && manim --version
+
+# manim-zh-tex：manim 插件，把 Tex / MathTex 的默认模板换成 xelatex + xeCJK（文泉驿），公式里的汉字自动包进 \text{}，
+# 常见 Unicode 数学符号映射成 LaTeX 命令。另生成一份去掉竖排度量表的文泉驿字体给 LaTeX 用（dvisvgm 3.0.3 的 bug，
+# 见 manim_zh_tex.py 开头）。manim-skill 的 test.sh 会检查公式里的中文有没有渲染出来、位置对不对
+COPY manim-zh-tex/ /tmp/manim-zh-tex/
+RUN sh /tmp/manim-zh-tex/install.sh && rm -rf /tmp/manim-zh-tex \
+    && python3 -c "import manim; from manim import config; assert type(config.tex_template).__name__ == 'ZhTexTemplate'"
 
 # 无界面浏览器：Playwright（Python）+ Chromium headless shell，给 webshot 命令和 agent 自己的脚本用，
 # 截图检查 HTML 仪表盘、大屏、网页、交互图表，HTML 转 PDF。沙箱本身不能随便联网，浏览器实际只能打开本地文件和 localhost。

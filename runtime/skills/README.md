@@ -58,7 +58,7 @@
 - `canvas-design/SKILL.md`：字体目录改成绝对路径；"需要什么字体就下载"改成只用已有字体；补充说明里写了可用的绘图库、中文字体（canvas-fonts 里都是西文字体，各自带 OFL 许可证）和检查方法
 - `theme-factory/SKILL.md`：`theme-showcase.pdf`、`themes/` 改成绝对路径；补充说明里写了怎么把示例 PDF 发给用户、主题名中文对照、中文字体替换和怎么套到 pptx / docx 上
 - `svg-creation/SKILL.md`：删去了调用原仓库其他技能和写原项目日志的步骤；位图转矢量改成说明沙箱里没有 vtracer / Potrace；交付改成保存到 `output/` 并上传；补充说明里写了"画完必须渲染查看"、中文字体、动画只能在浏览器里看、逐帧合成 GIF，以及 references 里提到但沙箱没有的工具。`references/github-safe-smil.md` 的 DNA 示例用了 `xlink:href` 却没声明 `xmlns:xlink`，严格的 XML 解析会失败，补上了声明；`references/` 其余内容没改。新增 `scripts/svgkit.py`：检查 XML、`viewBox`、脚本 / 事件 / 外部链接、重复 id、中文字体，用 rsvg-convert 渲染 PNG，逐帧合成 GIF
-- `manim-skill/SKILL.md`：配音改用镜像里预装的离线 Kokoro 中文模型，默认中文女声，旁白按中文口语写（公式写成读法）；会话目录改到 `output/`；中文改用 `Text` + 文泉驿（LaTeX 没装中文支持）；Phase 5 同时合入配音和字幕（字幕轨或烧进画面）；网页预览器改成抽帧检查；补充说明里写了分辨率、配音、字幕节奏和交付方式
+- `manim-skill/SKILL.md`：配音改用镜像里预装的离线 Kokoro 中文模型，默认中文女声，旁白按中文口语写（公式写成读法）；会话目录改到 `output/`；标题和句子用 `Text` + 文泉驿，公式里可以直接写中文（镜像里的 `manim_zh_tex` 插件把 manim 默认的 TeX 模板换成 xelatex + xeCJK，源码在 `runtime/manim-zh-tex/`）；Phase 5 同时合入配音和字幕（字幕轨或烧进画面）；网页预览器改成抽帧检查；补充说明里写了分辨率、配音、字幕节奏和交付方式
 - `manim-skill/tools/`：`lint-subtitles.py` 未改；`tts-generate.py` 的命令行和输出格式不变，合成后端从 kokoro 包（依赖 PyTorch、运行时联网下载模型）换成 sherpa-onnx + 预装模型，加了 `--speed`、`--pause`、`--list-voices`，推理线程数按容器的 CPU 配额（cgroup）决定；没带 `video_viewer.py`；新增 `merge-subtitles.py`：按场景时长合并各场景的 .srt；新增 `check-frames.py`：抽帧检查内容是否出框或贴边
 - 配音模型：Kokoro v1.1-zh（[hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)，Apache 2.0）的 sherpa-onnx 打包版 [csukuangfj/kokoro-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1)，固定在 commit `423bfb9`，构建时下载到 `/opt/models/kokoro-multi-lang-v1_1`，文件清单和 SHA256 在 `runtime/models/kokoro-multi-lang-v1_1.sha256`（升级模型时重新生成）
 - data、finance 插件的 8 个 `SKILL.md`：连接器（MCP 数据仓库、ERP）的提示改成本沙箱的数据来源说明（上传的文件、预装的数据库客户端）；补充说明里写了已预装的库、中文和交付方式。`data-visualization` 的样式代码补了中文字体（`plt.style.use` 会覆盖字体），plotly 示例的 `fig.show()` 改成存离线 HTML。`build-dashboard` 的模板字体加了中文字体，第 7 步改成内嵌图表库、`webshot` 截图检查、上传，补充说明里加了数据大屏的做法；新增 `scripts/inline_assets.py`：把模板里 CDN 上的 Chart.js 换成内嵌的本地副本。`financial-statements` 补充了按《企业会计准则》列示和勾稽校验
@@ -75,4 +75,4 @@
 
 knowledge-work-plugins 的技能同样替换目录（保留 `test.sh`、`build-dashboard/scripts/inline_assets.py` 和 `assets/`），重新应用上面的改动；上游模板换了 Chart.js 版本时，同步更新 `assets/` 并核对 SRI 哈希。
 
-svg-creation、manim-skill 的上游不是 Anthropic 的仓库，升级时同样替换目录（保留我们加的脚本和 `test.sh`），重新应用上面的改动。manim 升级大版本前先在本地试跑 manim-skill 的 test.sh
+svg-creation、manim-skill 的上游不是 Anthropic 的仓库，升级时同样替换目录（保留我们加的脚本和 `test.sh`），重新应用上面的改动。manim 升级大版本前先在本地试跑 manim-skill 的 test.sh（`runtime/manim-zh-tex` 依赖 manim 的插件加载方式和 `TexTemplate.get_texcode_for_expression*` 两个方法，test.sh 里有对应的检查）

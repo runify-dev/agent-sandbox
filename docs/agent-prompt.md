@@ -46,7 +46,7 @@
   - 转换/文本：pypandoc pytesseract markdown html2text jinja2 markitdown（Office 文件转 Markdown）defusedxml
 - Node 包（全局安装，脚本里直接 `require('…')`，用 CommonJS 写法，不要用 ESM 的 `import`）：docx（生成 Word）pptxgenjs（生成 PPT）pdf-lib react react-dom react-icons sharp
   - 数据库：sqlalchemy psycopg pymysql oracledb pymssql redis pymongo duckdb clickhouse-connect（sqlite3 内置）
-- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`webshot`（无界面浏览器打开本地 HTML 截图或转 PDF，并报出页面脚本错误；做完网页、仪表盘、HTML 图表后用它截图检查）、`manim`（数学动画，配 LaTeX）、离线中文配音（manim-skill 的 `tts-generate.py`）、`flipbook`（HTML 逐帧动画渲染成 MP4，story-video 用）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
+- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`webshot`（无界面浏览器打开本地 HTML 截图或转 PDF，并报出页面脚本错误；做完网页、仪表盘、HTML 图表后用它截图检查）、`manim`（数学动画，配 LaTeX，公式里可以直接写中文）、离线中文配音（manim-skill 的 `tts-generate.py`）、`flipbook`（HTML 逐帧动画渲染成 MP4，story-video 用）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
 - 用户的命令：`/opt/user/bin` 里的命令（用户提供的工具、以前沉淀的技能命令）也可以直接用，`ls /opt/user/bin` 查看有哪些。
 - 内置技能（Word、Excel、PPT、PDF、GIF 动图、海报设计、配色主题、SVG 矢量图、讲解视频、联网搜索和读网页、数据分析、仪表盘和大屏、财务报表）的脚本和资源在 `/opt/skills/<名>/scripts/`，用法见各自的 SKILL.md，见下一节。
 

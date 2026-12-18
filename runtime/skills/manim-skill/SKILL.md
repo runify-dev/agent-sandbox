@@ -5,7 +5,7 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 <!--
 本文件改编自 Yusuke710/manim-skill（https://github.com/Yusuke710/manim-skill/tree/a0048d9e265499038f34a9aa58ff16d306b5034c/skills/manim-skill），MIT License，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
-旁白按中文口语写；会话目录改到 output/；文字用 Text + 文泉驿（中文不能进 LaTeX）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
+旁白按中文口语写；会话目录改到 output/；标题和大段文字用 Text + 文泉驿，公式里可以直接写中文（镜像的 LaTeX 换成了 xelatex + xeCJK）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
 Phase 2 补充了 timestamps.json 的结构；Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py；
 末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
@@ -92,7 +92,7 @@ Write `script.py`:
    - `1:1` → 480×480, frame 8×8, 15 fps
    Keep the pixel and frame aspect ratios matched.
 3. **Each narration line becomes exactly one `self.add_subcaption(text, duration=duration_s)` call — same text, same order** (a scene may hold several consecutive segments). Never burn subtitles in as text mobjects: `add_subcaption()` emits the per-scene `.srt` files the viewer uses; the linter simulates the calls in `script.py`. (agent-sandbox: for a silent video there is no `timestamps.json` — give each line about 4 characters per second, at least 2 s.) Inline each `duration_s` from `timestamps.json` as a literal, set explicit `run_time=` on every `play()`, keep total scheduled time (including `wait()` and `move_camera()`) within the budget, and end each segment with `self.wait(max(0, dur - used))`.
-4. **`MathTex(...)` for formulas. For prose use `Text(..., font="WenQuanYi Micro Hei")`** (agent-sandbox: upstream prefers `Tex` for prose, but LaTeX here has no CJK support — Chinese inside `Tex` / `MathTex` fails to compile. Keep Chinese in `Text`, formulas in `MathTex`, and place them side by side.)
+4. **`MathTex(...)` for formulas. For titles and prose use `Text(..., font="WenQuanYi Micro Hei")`** (agent-sandbox: upstream prefers `Tex` for prose. Here LaTeX is set up for Chinese: Chinese words inside a formula, e.g. `MathTex(r"速度 = \frac{路程}{时间}")`, render in the same font as `Text`. Titles and sentences still go in `Text`, which handles font size, weight and line breaks better.)
 
 ```python
 from manim import *
@@ -183,11 +183,12 @@ Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-
 
 本节是 agent-sandbox 加的，说明这个技能在本沙箱里怎么用；和上文冲突时以本节为准。
 
-- **已预装**：manim 0.22、LaTeX（texlive-latex-base / latex-extra / fonts-recommended + dvisvgm）、ffmpeg、离线配音（sherpa-onnx + Kokoro v1.1-zh 模型，在 `/opt/models/kokoro-multi-lang-v1_1`）。不要安装任何东西，也不要尝试在线配音服务。
+- **已预装**：manim 0.22、LaTeX（texlive-latex-base / latex-extra / fonts-recommended / xetex / lang-chinese + dvisvgm）、ffmpeg、离线配音（sherpa-onnx + Kokoro v1.1-zh 模型，在 `/opt/models/kokoro-multi-lang-v1_1`）。不要安装任何东西，也不要尝试在线配音服务。
 - **配音**：旁白每一行同时是屏幕上的字幕，所以写成通顺的口语短句；公式、符号、单位都写成读法（`x 的平方`、`根号 2`、`每秒 3 米`）。用户嫌声音不好听，可以换音色（`--list-voices`，`zf_` 开头是女声、`zm_` 开头是男声）或调 `--speed`。
 - **配音耗时**：合成速度取决于沙箱分到的 CPU，1 核时每秒音频约要 1.6 秒，2 核约 0.45 秒，4 核约 0.3 秒（50 句、约 3 分钟的旁白，1 核要 5 分钟左右）。所以合成命令要单独执行，并把这次执行的超时设得足够长（按音频时长 × 2 估算），不要和渲染放在一次执行里。没改动的句子走缓存（`.tts-cache/`），只改几句时重跑只合成改过的那几句。
-- **中文**：中文一律用 `Text("…", font="WenQuanYi Micro Hei")`（细一点用 `WenQuanYi Micro Hei`，粗一点用 `WenQuanYi Zen Hei`）；公式用 `MathTex`。`Tex` / `MathTex` 里出现中文会编译失败。
-- **公式里要带说明文字**：拆成两个对象并排，如 `VGroup(MathTex(r"v = \frac{s}{t}"), Text("（速度 = 路程 ÷ 时间）", font=ZH, font_size=28)).arrange(RIGHT)`。
+- **中文**：标题、句子用 `Text("…", font="WenQuanYi Micro Hei")`（细一点用 `WenQuanYi Micro Hei`，粗一点用 `WenQuanYi Zen Hei`）；公式用 `MathTex`。
+- **公式里带中文**：直接写，如 `MathTex(r"速度 = \frac{路程}{时间}")`、`MathTex(r"x + y = 10 \text{（元）}")`、`MathTex("单价", r"\times", "数量")`。镜像里的 manim 默认用 xelatex + xeCJK 编译公式（插件 `manim_zh_tex`），公式里的汉字和全角标点会自动包进 `\text{}`，字体和 `Text` 一样是文泉驿微米黑。不要自己改 `config.tex_template`，也不要加 `\usepackage{ctex}`。
+- **公式里的符号**：优先写 LaTeX 命令（`\neq`、`\times`、`\div`、`\leq`、`\geq`、`^{\circ}`）；常见的 Unicode 符号（≠ − × ÷ ≤ ≥ ± ° π √ ∠ △ ∵ ∴ → 等）也能直接用。编译报 `LaTeX Error` 时，看报错里的 `Context of error`，那就是出错的位置。
 - **分辨率**：调试用上文的 854×480 / 15fps；用户满意后，把 `config.pixel_width/height` 改成 1920×1080、`frame_rate` 改成 30 重新渲染一次作为交付版本。渲染很快（十几秒的视频几秒钟），但场景很多时分批渲染，避免单条命令超时。
 - **宽和高必须是偶数**（如 854×480、1920×1080）：H.264 编码不接受奇数尺寸，渲染会报 `Failed to encode video segment`。
 - **字幕节奏**：每条字幕 2～6 秒、不超过 25 个字；长句拆成几条。有配音时时长以 `timestamps.json` 为准，无配音时按每秒 4 个字估算。

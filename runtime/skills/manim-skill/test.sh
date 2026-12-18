@@ -1,6 +1,6 @@
 #!/bin/sh
 # manim-skill 技能的测试（agent-sandbox 加的，不是上游文件）：构建镜像时用沙箱用户运行，失败则构建失败。
-# 按 SKILL.md 的流程走一遍：离线配音 → 写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查
+# 按 SKILL.md 的流程走一遍：离线配音 → 公式里的中文 → 写脚本（中文 Text + LaTeX 公式 + 逐项变形 + 坐标轴数字）→ 字幕检查
 # → 渲染 → 拼接 → 出框检查 → 合并字幕 → 合入配音和字幕轨 / 烧进画面
 set -eu
 T=/opt/skills/manim-skill/tools
@@ -51,6 +51,27 @@ class Scene2_Graph(Scene):
         n = DecimalNumber(1.5, num_decimal_places=2).to_corner(UR)
         self.add_subcaption("切线斜率等于 2x。", duration=2)
         self.play(Create(axes), Create(curve), FadeIn(n), run_time=2)
+PY
+
+# 公式里的中文和 Unicode 符号（manim_zh_tex 插件：xelatex + xeCJK）：数字形个数防止汉字被静默丢掉，
+# 比位置防止 dvisvgm 把汉字挪离基线（字体副本没去掉竖排度量表时会这样）
+python3 - > log 2>&1 <<'PY' || fail "公式里的中文（manim_zh_tex 插件）"
+from manim import *
+
+def glyphs(m):
+    return m.family_members_with_points()
+
+a = MathTex(r"速度 = \frac{路程}{时间}")
+assert len(glyphs(a)) == 8, ("速度 = 路程/时间 应有 8 个字形", len(glyphs(a)))
+b = MathTex(r"x=1，y=2")
+assert len(glyphs(b)) == 7, ("x=1，y=2 应有 7 个字形", len(glyphs(b)))
+MathTex(r"x ≠ y,\ a − b,\ 2 × 3 ÷ 6,\ x ≤ 5,\ 90°")
+c = MathTex("速度", "=", r"\frac{s}{t}")
+assert len(c) == 3 and len(glyphs(c[0])) == 2, "MathTex 分段"
+er, yi, h = glyphs(Tex("二一H"))
+height = max(er.get_top()[1], h.get_top()[1]) - min(er.get_bottom()[1], h.get_bottom()[1])
+assert abs(er.get_bottom()[1] - h.get_bottom()[1]) < 0.05 * height, "汉字没有落在基线上"
+assert abs(yi.get_center()[1] - er.get_center()[1]) < 0.15 * height, "汉字上下错位"
 PY
 
 python3 "$T/lint-subtitles.py" script.py > log 2>&1 || fail "lint-subtitles.py"
