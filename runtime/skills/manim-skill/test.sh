@@ -49,8 +49,10 @@ class Scene2_Graph(Scene):
                     axis_config={"include_numbers": True})
         curve = axes.plot(lambda x: x ** 2, color=BLUE)
         n = DecimalNumber(1.5, num_decimal_places=2).to_corner(UR)
+        # 第二个场景的公式里也有中文：manim 每个场景都会还原一次 config，插件的 xelatex 模板要还在
+        k = MathTex(r"斜率 = 2x", font_size=36).to_corner(UL)
         self.add_subcaption("切线斜率等于 2x。", duration=2)
-        self.play(Create(axes), Create(curve), FadeIn(n), run_time=2)
+        self.play(Create(axes), Create(curve), FadeIn(n), FadeIn(k), run_time=2)
 PY
 
 # 公式里的中文和 Unicode 符号（manim_zh_tex 插件：xelatex + xeCJK）：数字形个数防止汉字被静默丢掉，
@@ -75,7 +77,7 @@ assert abs(yi.get_center()[1] - er.get_center()[1]) < 0.15 * height, "汉字上�
 PY
 
 python3 "$T/lint-subtitles.py" script.py > log 2>&1 || fail "lint-subtitles.py"
-manim script.py Scene1_Derive Scene2_Graph > log 2>&1 || fail "manim 渲染（中文 Text、MathTex、TransformMatchingTex、坐标轴数字）"
+manim script.py Scene1_Derive Scene2_Graph > log 2>&1 || fail "manim 渲染（中文 Text、MathTex、TransformMatchingTex、坐标轴数字、第二个场景公式里的中文）"
 d=media/videos/script/240p8
 printf "file '%s'\nfile '%s'\n" "$d/Scene1_Derive.mp4" "$d/Scene2_Graph.mp4" > concat.txt
 ffmpeg -loglevel error -y -f concat -safe 0 -i concat.txt -c copy -movflags +faststart video_silent.mp4 > log 2>&1 || fail "ffmpeg 拼接"
@@ -129,6 +131,8 @@ python3 "$T/lint-subtitles.py" lint.py > log 2>&1 && fail "lint-subtitles.py 没
 grep -q "wait(0) raises ValueError" log || fail "lint-subtitles.py wait(0) 的提示不对：$(cat log)"
 cat > lint.py <<'PY'
 from manim import *
+
+config.frame_rate = 15  # wait_until lands up to half a frame (0.033 s here) past a segment's end
 
 
 def wait_until(scene, t):

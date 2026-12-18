@@ -30,6 +30,8 @@ from pathlib import Path
 import numpy as np
 
 TOL = 0.01  # seconds of slack before a timing mismatch counts
+# agent-sandbox: manim cuts animations at frame boundaries, so each wait/play can land up to half a
+# frame off; simulate() adds half a frame at the script's config.frame_rate to TOL for each scene.
 STUBBED_MODULES = ("manim", "manim.constants", "manim.mobject",
                    "manim.animation", "manim.scene", "manim.utils")
 SCENE_TYPES = ("Scene", "ThreeDScene", "MovingCameraScene", "ZoomedScene")
@@ -156,8 +158,9 @@ def checked_duration(value):
 class Timeline:
     """Per-scene clock; records subtitles and flags overlaps/overflows as they happen."""
 
-    def __init__(self, scene_name):
+    def __init__(self, scene_name, tol=TOL):
         self.scene = scene_name
+        self.tol = tol
         self.now = 0.0
         self.subs = []       # {start, end, text, line}
         self.overlaps = []   # (previous sub, offending sub)
@@ -169,11 +172,11 @@ class Timeline:
     def subtitle(self, text, duration, line, offset=0.0):
         dur = checked_duration(duration)
         start = self.now + float(offset)
-        if not math.isfinite(start) or start < -TOL:
+        if not math.isfinite(start) or start < -self.tol:
             raise ValueError(f"Invalid subtitle start: {start!r}")
         sub = {"start": start, "end": start + dur,
                "text": str(text)[:50] if text else "<empty>", "line": line}
-        if self.subs and self.subs[-1]["end"] > sub["start"] + TOL:
+        if self.subs and self.subs[-1]["end"] > sub["start"] + self.tol:
             self.overlaps.append((self.subs[-1], sub))
         self.subs.append(sub)
         self._active = sub
@@ -182,10 +185,10 @@ class Timeline:
         step = checked_duration(duration)
         end = self.now + step
         active = self._active
-        if active and self.now <= active["end"] + TOL < end:
+        if active and self.now <= active["end"] + self.tol < end:
             self.overflows.append({"sub": active, "line": line, "event": event, "end": end})
         self.now = end
-        if active and self.now > active["end"] + TOL:
+        if active and self.now > active["end"] + self.tol:
             self._active = None
 
 
@@ -343,7 +346,12 @@ def simulate(filepath):
         warnings.append("No Scene subclasses found")
 
     for name, cls in scene_classes:
-        timeline = Timeline(name)
+        try:  # agent-sandbox: half a frame at the script's frame rate
+            fps = float(sys.modules["manim"].config.frame_rate)
+            tol = TOL + 0.5 / fps if math.isfinite(fps) and fps > 0 else TOL
+        except (TypeError, ValueError, AttributeError):
+            tol = TOL
+        timeline = Timeline(name, tol)
         InstrumentedScene.timeline = timeline
         try:
             scene = cls()
@@ -383,7 +391,7 @@ def report(timelines, warnings):
             issues.append(f"{tl.scene}, line {item['line']}: animation exceeds subtitle "
                           f"timing by {item['end'] - item['sub']['end']:.3f}s")
         for sub in tl.subs:
-            if tl.error is None and sub['end'] > tl.now + TOL:
+            if tl.error is None and sub['end'] > tl.now + tl.tol:
                 issues.append(f"{tl.scene}, line {sub['line']}: subtitle ends "
                               f"{sub['end'] - tl.now:.3f}s after the scene")
     for issue in issues:

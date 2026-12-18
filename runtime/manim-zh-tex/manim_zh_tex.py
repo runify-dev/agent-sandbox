@@ -65,6 +65,35 @@ class ZhTexTemplate(TexTemplate):
         return super().get_texcode_for_expression_in_env(wrap_cjk(expression), environment)
 
 
+def _keep_tex_template_in_copies() -> None:
+    """manim 0.22 的 ManimConfig.__deepcopy__ 只拷贝 _d，不拷贝 _tex_template。
+
+    `manim script.py A B C` 每渲染一个场景都包一层 tempconfig({})：先 config.copy() 备份，渲染完
+    config.update(备份) 还原。备份里没有模板，取值时就新建一个默认的 pdfLaTeX TexTemplate，
+    还原后从第二个场景起公式又用 pdfLaTeX 编译，汉字报 "LaTeX Error: Unicode character"。
+    这里让拷贝带上模板（深拷贝，场景里改模板不会影响别的场景），脚本自己设的模板同样受益。
+    """
+    import copy
+
+    from manim._config.utils import ManimConfig
+
+    original = ManimConfig.__deepcopy__
+    if getattr(original, "_keeps_tex_template", False):
+        return
+
+    def __deepcopy__(self, memo):
+        c = original(self, memo)
+        template = getattr(self, "_tex_template", None)
+        if template is not None:
+            c._tex_template = copy.deepcopy(template, memo)
+        return c
+
+    __deepcopy__._keeps_tex_template = True
+    ManimConfig.__deepcopy__ = __deepcopy__
+
+
+_keep_tex_template_in_copies()
+
 config.tex_template = ZhTexTemplate(
     tex_compiler="xelatex",
     output_format=".xdv",
