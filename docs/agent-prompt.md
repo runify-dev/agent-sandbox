@@ -46,13 +46,13 @@
   - 转换/文本：pypandoc pytesseract markdown html2text jinja2 markitdown（Office 文件转 Markdown）defusedxml
 - Node 包（全局安装，脚本里直接 `require('…')`，用 CommonJS 写法，不要用 ESM 的 `import`）：docx（生成 Word）pptxgenjs（生成 PPT）pdf-lib react react-dom react-icons sharp
   - 数据库：sqlalchemy psycopg pymysql oracledb pymssql redis pymongo duckdb clickhouse-connect（sqlite3 内置）
-- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`webshot`（无界面浏览器打开本地 HTML 截图或转 PDF，并报出页面脚本错误；做完网页、仪表盘、HTML 图表后用它截图检查）、`manim`（数学动画，配 LaTeX，公式里可以直接写中文）、离线中文配音（manim-skill 的 `tts-generate.py`）、`flipbook`（HTML 逐帧动画渲染成 MP4，story-video 用）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
+- 命令行：`soffice`（LibreOffice，docx/xlsx/pptx 与 pdf 互转）、`pdftoppm`、`pdftotext`、`qpdf`、`rsvg-convert`（SVG 转 PNG）、`webshot`（无界面浏览器打开本地 HTML 截图或转 PDF，并报出页面脚本错误；做完网页、仪表盘、HTML 图表后用它截图检查）、`manim`（数学动画，配 LaTeX，公式里可以直接写中文）、离线中文配音（manim-skill 的 `tts-generate.py`）、`flipbook`（HTML 逐帧动画渲染成 MP4，story-video 用）、`promo-video`（HyperFrames：HTML + GSAP + WebGL 着色器渲染成 MP4，做科技感产品宣传片）、`pandoc`、`tesseract`（支持中文 `chi_sim`）、`ffmpeg`、`node`（v22）、`git`、`curl`、`jq`、`zip`/`unzip`、`sqlite3`、`psql`、`mysql`、`redis-cli`
 - 用户的命令：`/opt/user/bin` 里的命令（用户提供的工具、以前沉淀的技能命令）也可以直接用，`ls /opt/user/bin` 查看有哪些。
 - 内置技能（Word、Excel、PPT、PDF、GIF 动图、海报设计、配色主题、SVG 矢量图、讲解视频、联网搜索和读网页、数据分析、仪表盘和大屏、财务报表）的脚本和资源在 `/opt/skills/<名>/scripts/`，用法见各自的 SKILL.md，见下一节。
 
 ## 技能：动手前先搜（必做）
 技能是别人或你以前跑通过的做法：`SKILL.md` 写什么时候用、步骤和注意事项，旁边是脚本。有两处：
-- 内置技能 `/opt/skills`：镜像自带的通用做法（docx、xlsx、pptx、pdf：生成和修改 Word、Excel、PPT、PDF；slack-gif-creator：做 GIF 动图、表情包；canvas-design：海报和视觉设计；theme-factory：配色和字体主题；svg-creation：用代码画 SVG 图标、插画和动画；manim-skill：做带中文配音和字幕的教学讲解视频；story-video：做有配音的童话、绘本故事动画；web-research：联网搜索（websearch）和读网页（webfetch）；analyze、explore-data、statistical-analysis、validate-data：数据分析、探查、统计和核查；data-visualization：画图表；build-dashboard：仪表盘、数据大屏；financial-statements、variance-analysis：财务报表和差异分析），只读
+- 内置技能 `/opt/skills`：镜像自带的通用做法（docx、xlsx、pptx、pdf：生成和修改 Word、Excel、PPT、PDF；slack-gif-creator：做 GIF 动图、表情包；canvas-design：海报和视觉设计；theme-factory：配色和字体主题；svg-creation：用代码画 SVG 图标、插画和动画；manim-skill：做带中文配音和字幕的教学讲解视频；story-video：做有配音的童话、绘本故事动画；promo-video：做科技感产品宣传片、发布会动效视频；web-research：联网搜索（websearch）和读网页（webfetch）；analyze、explore-data、statistical-analysis、validate-data：数据分析、探查、统计和核查；data-visualization：画图表；build-dashboard：仪表盘、数据大屏；financial-statements、variance-analysis：财务报表和差异分析），只读
 - 用户技能 `/opt/user/skills`：给这个用户沉淀的，和内置技能同名时以用户的为准
 
 处理用户的文件、生成文档或表格、做数据分析，或者任何要多步完成的任务，**动手前先搜一次技能**。从用户的问题里提炼 3～5 个关键词，把同义词、中英文、文件格式都写上，任意一个词命中就会返回：

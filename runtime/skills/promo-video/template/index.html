@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/js/gsap.min.js"></script>
+    <script>
+      // 全片配置：品牌色和背景着色器的时间点（秒，全片时间）。改了场景的 data-start / data-duration 要同步改这里，
+      // 也要同步改 audio/cues.json（配乐的剪辑点和音效时间）。120 BPM 时一小节 2 秒，剪辑点放在小节线上（偶数秒）。
+      window.PROMO = {
+        duration: 40,
+        colors: ["#2F6BFF", "#7040F0", "#8B3DF0"], // 品牌渐变：起点、中间、终点
+        cuts: [4, 14, 26, 36], // 光流转场：开场 → 功能一 → 功能二 → 功能三 → 片尾
+        // 能量球（功能一）：show 出现，suck 吸入漩涡的起止，dock 移到画面左侧的起止，hide 消失的起止
+        orb: { show: 4.1, suck: [4.4, 8.4], dock: [7.6, 8.6], hide: [13.5, 14.1] },
+        // 门户光环（功能三）：open 展开，dock 移到左侧并缩小，close 收拢进片尾闪光
+        portal: { open: [26.2, 27.6], dock: [27.6, 28.6], close: [35.0, 36.0] },
+        converge: 36, // 片尾汇聚闪光的峰值时刻（= 最后一个剪辑点）
+      };
+    </script>
+    <style>
+      @font-face { font-family: "Outfit"; src: url("assets/fonts/Outfit-Regular.ttf"); font-weight: 400 600; }
+      @font-face { font-family: "Outfit"; src: url("assets/fonts/Outfit-Bold.ttf"); font-weight: 700 900; }
+      :root {
+        /* 西文和数字用 Outfit（OFL），中文用文泉驿微米黑（镜像里的系统字体） */
+        --font: "Outfit", "WenQuanYi Micro Hei", "PingFang SC", sans-serif;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #03041a; }
+      #root { position: relative; width: 100%; height: 100%; font-family: var(--font); color: #fff; }
+      #bg { position: absolute; inset: 0; z-index: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="40" data-width="1920" data-height="1080">
+      <!-- 背景：assets/js/bg.js 里的 WebGL 着色器，全片一层 -->
+      <div id="bg" class="clip" data-start="0" data-duration="40" data-track-index="0" data-layout-ignore></div>
+
+      <!-- 场景：相邻场景重叠约 0.5 秒，交接落在 PROMO.cuts 的剪辑点上 -->
+      <div id="intro" data-composition-id="intro" data-composition-src="compositions/intro.html"
+        data-start="0" data-duration="4.3" data-track-index="1" data-track-kind="graphics"
+        data-width="1920" data-height="1080" style="z-index: 2"></div>
+      <div id="orb" data-composition-id="orb" data-composition-src="compositions/orb.html"
+        data-start="3.8" data-duration="10.5" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080" style="z-index: 2"></div>
+      <div id="flow" data-composition-id="flow" data-composition-src="compositions/flow.html"
+        data-start="13.8" data-duration="12.5" data-track-index="1" data-track-kind="graphics"
+        data-width="1920" data-height="1080" style="z-index: 2"></div>
+      <div id="portal" data-composition-id="portal" data-composition-src="compositions/portal.html"
+        data-start="25.8" data-duration="10.4" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080" style="z-index: 2"></div>
+      <div id="end" data-composition-id="end" data-composition-src="compositions/end.html"
+        data-start="35.9" data-duration="4.1" data-track-index="1" data-track-kind="graphics"
+        data-width="1920" data-height="1080" style="z-index: 2"></div>
+
+      <!-- 配乐和音效：promo-video music 按 audio/cues.json 合成 -->
+      <audio id="music" src="assets/audio/music.wav" data-start="0" data-duration="40" data-track-index="5" data-volume="0.45"></audio>
+      <audio id="sfx" src="assets/audio/sfx.wav" data-start="0" data-duration="40" data-track-index="6" data-volume="1"></audio>
+    </div>
+    <script src="assets/js/render-env.js"></script>
+    <script src="assets/js/bg.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

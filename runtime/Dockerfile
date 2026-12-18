@@ -227,6 +227,18 @@ RUN set -e; site=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["pu
     done; \
     rm -rf /tmp/webtools
 
+# HyperFrames（内置技能 promo-video 用的 HTML 视频渲染器，heygen-com/hyperframes，Apache-2.0）和 GSAP 3（动画库，GreenSock 的 Standard 'no charge' license，免费、可商用，条款见 https://gsap.com/standard-license）：
+# - 固定 hyperframes 0.10.46、gsap 3.15.0，装在 /opt/hyperframes/app。不另下浏览器：promo-video 命令把 HYPERFRAMES_BROWSER_PATH
+#   指向 /opt/ms-playwright 里的 headless shell；没有 GPU 时 WebGL 走 Chromium 自带的 SwiftShader 软件渲染
+# - 关掉遥测（DO_NOT_TRACK 也让其他遵守它的工具不上报）、更新检查、自动安装和技能同步：沙箱断网或只走白名单代理
+ENV DO_NOT_TRACK=1 HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_NO_AUTO_INSTALL=1 HYPERFRAMES_SKIP_SKILLS=1
+RUN set -e; mkdir -p /opt/hyperframes/app; cd /opt/hyperframes/app; \
+    printf '{"private": true, "dependencies": {"hyperframes": "0.10.46", "gsap": "3.15.0"}}\n' > package.json; \
+    npm install --omit=dev --no-audit --no-fund ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}; \
+    npm cache clean --force; rm -rf /root/.npm; chmod -R a+rX /opt/hyperframes; \
+    test -f node_modules/gsap/dist/gsap.min.js; \
+    node_modules/.bin/hyperframes --version
+
 # matplotlib 默认字体不支持中文，图表里的中文会显示成方块
 RUN printf 'font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
 ENV MATPLOTLIBRC=/etc/matplotlibrc

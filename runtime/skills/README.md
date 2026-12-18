@@ -38,6 +38,14 @@
 
 升级 flipbook：改 Dockerfile 里的版本号，读一遍新版的 `skills/flipbook/references/` 有没有改规则或命令（SKILL.md 里引用了 `story.md`、`rules.md`、`troubleshooting.md` 等），看 ffmpeg 兼容层还需不需要，然后构建镜像跑 `story-video/test.sh`（它会渲染模板作品、检查示例《三只小猪》）。
 
+`promo-video` 是 agent-sandbox 自己写的（SKILL.md、`run.sh`、`tools/music.py`（配乐和音效合成）、`tools/review.py`（审片素材和客观检查）、`template/`（一支 40 秒发布片：五个场景、WebGL 背景着色器 `assets/js/bg.js`、`audio/cues.json`，品牌换成了虚构的 Nova，Logo 是自己画的占位 SVG）、`test.sh`），没有上游。它用到的第三方组件：
+
+- 渲染器 HyperFrames：https://github.com/heygen-com/hyperframes ，npm 包 `hyperframes` 0.10.46，Apache-2.0。装在镜像的 `/opt/hyperframes/app`，用 `/opt/ms-playwright` 里的 Chromium headless shell（不另下浏览器），没有 GPU 时 WebGL 走 SwiftShader 软件渲染。遥测、更新检查、自动安装都用环境变量关掉了。它自带的英文参考文档（`node_modules/hyperframes/dist/skills/hyperframes/references/`）由 SKILL.md 引用，没有复制进本仓库
+- 动画库 GSAP：npm 包 `gsap` 3.15.0，GreenSock 的 Standard "no charge" license（免费、可商用，条款 https://gsap.com/standard-license ）。`promo-video new` 从 `/opt/hyperframes/app/node_modules/gsap/dist/gsap.min.js` 复制进作品，本仓库不带副本
+- 西文字体 Outfit（OFL）：`promo-video new` 从 canvas-design 技能的 `canvas-fonts/` 复制进作品；中文用镜像里的文泉驿微米黑
+
+升级 HyperFrames：改 Dockerfile 里的版本号，读一遍新版 `references/` 里 SKILL.md 引用的几篇（`spec.md`、`motion.md`、`look.md`、`sound.md`、`review.md`）有没有改规则，确认关遥测和更新检查的环境变量（`DO_NOT_TRACK`、`HYPERFRAMES_NO_TELEMETRY`、`HYPERFRAMES_NO_UPDATE_CHECK`、`HYPERFRAMES_NO_AUTO_INSTALL`、`HYPERFRAMES_SKIP_SKILLS`）和 `render` 的参数（`--workers`、`--low-memory-mode`、`--quality`、`--start/--end`）还在，然后构建镜像跑 `promo-video/test.sh`（它会检查模板、截图验证着色器画出来了、渲染片尾 4 秒并审片）。
+
 `web-research` 是 agent-sandbox 自己写的（SKILL.md、`test.sh`；两个命令的代码在 `runtime/webtools/`），没有上游。它用到的第三方组件：
 
 - 网页抓取 crawl4ai：https://github.com/unclecode/crawl4ai ，PyPI 包 `crawl4ai` 0.9.6，Apache-2.0。装在镜像的系统 Python 里，复用 Playwright 的 Chromium（不跑 `crawl4ai-setup`）。`webfetch`（`runtime/webtools/webfetch.py`）只用它的 `AsyncWebCrawler`、`PruningContentFilter` 和 `DefaultMarkdownGenerator`

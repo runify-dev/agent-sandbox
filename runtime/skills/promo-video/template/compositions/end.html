@@ -1,0 +1,65 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: var(--font); color: #fff; }
+    #en-stage { position: absolute; inset: 0; perspective: 1600px; }
+    #en-glow {
+      position: absolute; left: 50%; top: 470px; width: 1300px; height: 520px; margin-left: -650px; margin-top: -260px;
+      background: radial-gradient(ellipse at center, rgba(112,64,240,0.45), rgba(47,107,255,0.18) 40%, transparent 70%);
+    }
+    /* 字标和版本号排成一行、整组水平居中：换成任何宽度的字标都不用改坐标 */
+    #en-lock { position: absolute; left: 0; right: 0; top: 392px; height: 156px; display: flex; justify-content: center; align-items: flex-end; gap: 30px; }
+    #en-word { position: relative; height: 156px; }
+    #en-word img { display: block; height: 156px; width: auto; }
+    #en-word img { filter: drop-shadow(1px 1px 0 #2a1670) drop-shadow(1px 1px 0 #26135f) drop-shadow(1px 1px 0 #22115a) drop-shadow(1px 1px 0 #1e0f50) drop-shadow(1px 1px 0 #1a0d48) drop-shadow(1px 1px 0 #170b40) drop-shadow(1px 1px 0 #140a38) drop-shadow(4px 6px 18px rgba(0,0,0,0.6)); }
+    #en-v3 { position: relative; margin-bottom: 22px; font-family: "Outfit", var(--font); font-size: 106px; font-weight: 800; line-height: 1; letter-spacing: 0.01em; }
+    #en-v3 .face {
+      position: relative; display: inline-block;
+      background: linear-gradient(180deg, #8fb2ff 0%, #2F6BFF 35%, #7040F0 70%, #8B3DF0 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #en-v3 .ext {
+      position: absolute; left: 0; top: 0; color: #2a1670;
+      text-shadow: 1px 1px 0 #2a1670, 2px 2px 0 #2a1670, 3px 3px 0 #26135f, 4px 4px 0 #22115a, 5px 5px 0 #1e0f50,
+        6px 6px 0 #1a0d48, 7px 7px 0 #170b40, 8px 8px 0 #140a38, 9px 9px 24px rgba(0,0,0,0.6);
+    }
+    #en-v3 .gl {
+      position: absolute; left: 0; top: 0;
+      background: linear-gradient(105deg, transparent 40%, rgba(255,255,255,0.85) 50%, transparent 60%) 0 0 / 300% 100% no-repeat;
+      background-position: 100% 0;
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #en-fade { position: absolute; inset: 0; background: #000; opacity: 0; }
+    #en-url {
+      position: absolute; left: 0; right: 0; top: 640px; text-align: center;
+      font-size: 46px; font-weight: 500; letter-spacing: 0.22em; color: rgba(230,236,255,0.92);
+    }
+    #en-tag { position: absolute; left: 0; right: 0; top: 720px; text-align: center; font-size: 30px; letter-spacing: 0.4em; color: rgba(195,206,255,0.85); }
+  </style>
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <div id="en-stage">
+      <div id="en-glow"></div>
+      <div id="en-lock">
+        <div id="en-word">
+          <img src="assets/logos/logo-wordmark.svg" alt="Nova" />
+        </div>
+        <div id="en-v3" data-layout-allow-occlusion><span class="ext" data-layout-allow-occlusion>3.0</span><span class="face" data-layout-allow-occlusion>3.0</span><span class="gl" id="en-gl" data-layout-allow-occlusion>3.0</span></div>
+      </div>
+      <div id="en-url">nova.example.com</div>
+      <div id="en-tag">企业级 AI 应用平台</div>
+    </div>
+    <div id="en-fade" data-layout-ignore></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#en-glow", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 1.2, ease: "power3.out" }, 0.1);
+    tl.fromTo("#en-word", { opacity: 0, scale: 0.86, filter: "blur(16px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 1.0, ease: "expo.out" }, 0.2);
+    tl.fromTo("#en-v3", { opacity: 0, x: 60, filter: "blur(16px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.9, ease: "expo.out" }, 0.55);
+    tl.fromTo("#en-lock", { rotationX: 18, y: 30 }, { rotationX: 0, y: 0, duration: 1.4, ease: "expo.out" }, 0.2);
+    tl.fromTo("#en-gl", { backgroundPosition: "100% 0" }, { backgroundPosition: "-100% 0", duration: 0.9, ease: "power2.inOut" }, 1.9);
+    tl.fromTo("#en-stage", { scale: 1 }, { scale: 1.06, duration: 4.1, ease: "none" }, 0);
+    tl.fromTo("#en-fade", { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power1.inOut" }, 3.4);
+    tl.fromTo("#en-url", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out" }, 1.3);
+    tl.fromTo("#en-tag", { opacity: 0 }, { opacity: 1, duration: 0.8 }, 1.7);
+    window.__timelines["end"] = tl;
+  </script>
+</template>

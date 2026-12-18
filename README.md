@@ -592,7 +592,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 
 运行时镜像自带一组通用技能，源码在 [runtime/skills/](runtime/skills/)，打包进镜像的 `/opt/skills/<技能名>/`。格式和模型沉淀的用户技能（`/opt/user/skills/`）相同：`SKILL.md` 写什么时候用、怎么用，旁边放脚本。
 
-目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT）；story-video 是我们自己写的，渲染器用 [liustack/flipbook](https://github.com/liustack/flipbook)（MIT）；web-research 是我们自己写的，网页抓取用 [crawl4ai](https://github.com/unclecode/crawl4ai)（Apache-2.0），搜索用 [SearXNG](https://github.com/searxng/searxng)（AGPL-3.0，独立容器）。来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
+目前的技能改编自 Anthropic 官方的技能仓库（[anthropics/skills](https://github.com/anthropics/skills)，commit `c82f95b`，Apache License 2.0）、Anthropic 官方的 [knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins)（data、finance 插件，commit `f25a35d`，Apache License 2.0）和社区仓库 [dvy1987/agent-loom](https://github.com/dvy1987/agent-loom)（svg-creation，MIT）、[Yusuke710/manim-skill](https://github.com/Yusuke710/manim-skill)（manim-skill，MIT）；story-video 是我们自己写的，渲染器用 [liustack/flipbook](https://github.com/liustack/flipbook)（MIT）；promo-video 是我们自己写的，渲染器用 [HyperFrames](https://github.com/heygen-com/hyperframes)（Apache-2.0）和 [GSAP](https://gsap.com)（免费可商用的 Standard "no charge" license）；web-research 是我们自己写的，网页抓取用 [crawl4ai](https://github.com/unclecode/crawl4ai)（Apache-2.0），搜索用 [SearXNG](https://github.com/searxng/searxng)（AGPL-3.0，独立容器）。来源和改动见 [runtime/skills/README.md](runtime/skills/README.md)：
 
 | 技能 | 做什么 | 主要依赖 |
 |---|---|---|
@@ -605,6 +605,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
 | [manim-skill](runtime/skills/manim-skill/SKILL.md) | 用 Manim 做教学讲解视频：LaTeX 公式和逐步推导动画、函数图像、中文文字和字幕（字幕轨或烧进画面），离线中文配音（100 个音色），输出 MP4 | manim、LaTeX、ffmpeg、sherpa-onnx + Kokoro 模型 |
 | [story-video](runtime/skills/story-video/SKILL.md) | 做讲故事的配音动画短片：童话、寓言、绘本、儿童故事。剪纸加铅笔手绘的纸面风格，卡通动物纸偶会走路、说话、换表情，翻页书转场，多角色离线中文配音，顶部字幕和音效，输出 MP4；自带完整示例《三只小猪》 | flipbook（Chromium 逐帧渲染）、ffmpeg、sherpa-onnx + Kokoro 模型 |
+| [promo-video](runtime/skills/promo-video/SKILL.md) | 做科技感产品宣传片、发布会动效视频：深空背景、体积光、霓虹粒子和数据光带，WebGL 着色器实时光线追踪的能量球和门户光环，玻璃拟态截图面板、节点工作流，光流转场，立体字标收尾；120 BPM 合成配乐和逐镜头音效，剪辑点踩拍；`review` 出每场的联系表并检查闪烁、响度、结尾黑场，输出 MP4；自带 40 秒发布片模板 | HyperFrames + GSAP（Chromium 逐帧渲染，WebGL 软件渲染）、ffmpeg、numpy / scipy |
 | [analyze](runtime/skills/analyze/SKILL.md) | 回答数据问题：查指标、找变化原因、对比分组、写完整的分析报告 | pandas、DuckDB |
 | [explore-data](runtime/skills/explore-data/SKILL.md) | 拿到新表格先摸清结构、空值、分布、重复和异常值，判断数据质量 | pandas、DuckDB |
 | [statistical-analysis](runtime/skills/statistical-analysis/SKILL.md) | 描述统计、趋势、异常检测、相关性、假设检验（如 A/B 测试） | scipy、pandas |
