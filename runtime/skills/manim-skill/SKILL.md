@@ -6,7 +6,8 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 本文件改编自 Yusuke710/manim-skill（https://github.com/Yusuke710/manim-skill/tree/a0048d9e265499038f34a9aa58ff16d306b5034c/skills/manim-skill），MIT License，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
 旁白按中文口语写；会话目录改到 output/；标题和大段文字用 Text + 文泉驿，公式里可以直接写中文（镜像的 LaTeX 换成了 xelatex + xeCJK）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
-Phase 2 补充了 timestamps.json 的结构；Phase 6 的网页预览器改成抽帧检查；工具：lint-subtitles.py 未改，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py；
+Phase 2 补充了 timestamps.json 的结构；Phase 3 的模板改成按场景绝对时间收尾（wait_until，避免 wait(0) 报错和逐句累积的音画错位）；Phase 5 的音画同步改用 check-sync.py 检查；Phase 6 的网页预览器改成抽帧检查；
+Contract 加了"同一个问题最多改 3 轮"的停止规则；工具：lint-subtitles.py 修了桩对象（float/int/格式化）、无字幕场景不再判失败、会报 wait(<=0)，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py、check-sync.py；
 末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
 
@@ -15,6 +16,7 @@ You are a Manim animation expert. Create production-grade animations with Manim 
 ## Contract
 
 - For animation requests, continue until `video.mp4` exists; if blocked, return the exact blocker plainly.
+- (agent-sandbox) **Stop rule.** If the same check (lint, render error, `check-sync.py`, `check-frames.py`) still fails on the same scene after 3 rounds of fixes, stop changing that scene: deliver what you have and tell the user which check fails, its exact output, and what you tried. Do not start a new round of investigation. Never monkeypatch manim (`Scene.play`, `Scene.wait`, `renderer.time`) or write ad-hoc timing harnesses: manim's timing is correct, and the tools below measure the rendered files.
 - Deliver `script.py` and `video.mp4`. Do not create `plan.md` or a separate written scene plan unless the user explicitly requests one. Choose the visual design and scene structure directly in the animation code.
 
 ## Session Storage
@@ -91,26 +93,40 @@ Write `script.py`:
    - `9:16` → 480×854, frame 9×16, 15 fps
    - `1:1` → 480×480, frame 8×8, 15 fps
    Keep the pixel and frame aspect ratios matched.
-3. **Each narration line becomes exactly one `self.add_subcaption(text, duration=duration_s)` call — same text, same order** (a scene may hold several consecutive segments). Never burn subtitles in as text mobjects: `add_subcaption()` emits the per-scene `.srt` files the viewer uses; the linter simulates the calls in `script.py`. (agent-sandbox: for a silent video there is no `timestamps.json` — give each line about 4 characters per second, at least 2 s.) Inline each `duration_s` from `timestamps.json` as a literal, set explicit `run_time=` on every `play()`, keep total scheduled time (including `wait()` and `move_camera()`) within the budget, and end each segment with `self.wait(max(0, dur - used))`.
+3. **Each narration line becomes exactly one `self.add_subcaption(text, duration=duration_s)` call — same text, same order** (a scene may hold several consecutive segments). Never burn subtitles in as text mobjects: `add_subcaption()` emits the per-scene `.srt` files the viewer uses; the linter simulates the calls in `script.py`. (agent-sandbox: for a silent video there is no `timestamps.json` — give each line about 4 characters per second, at least 2 s.) Inline each `duration_s` from `timestamps.json` as a literal, set explicit `run_time=` on every `play()`, keep total scheduled time (including `wait()` and `move_camera()`) within the budget, and end each segment with `wait_until(self, end)`, where `end` is the running sum of this scene's `duration_s` (agent-sandbox: replaces upstream's `self.wait(max(0, dur - used))`. In manim 0.22 `wait(0)` raises `ValueError`, and every `wait()` is rounded to whole frames, so relative waits drift — about 1.3 s behind the voiceover after 40 lines at 15 fps. `wait_until` aims at the scene's absolute time, so the error stays under one frame and never needs a `max(0, …)`.)
 4. **`MathTex(...)` for formulas. For titles and prose use `Text(..., font="WenQuanYi Micro Hei")`** (agent-sandbox: upstream prefers `Tex` for prose. Here LaTeX is set up for Chinese: Chinese words inside a formula, e.g. `MathTex(r"速度 = \frac{路程}{时间}")`, render in the same font as `Text`. Titles and sentences still go in `Text`, which handles font size, weight and line breaks better.)
 
 ```python
 from manim import *
 
+
+def wait_until(scene, t):
+    """Hold until scene time t (seconds). Aims at absolute time, so frame rounding never accumulates."""
+    rest = t - scene.time
+    if rest > 0.5 / config.frame_rate:
+        scene.wait(rest + 0.5 / config.frame_rate)  # wait() floors to whole frames; +half a frame rounds
+
+
 class Scene1_Introduction(Scene):
     def construct(self):
         title = Text("我的主题", font="WenQuanYi Micro Hei", font_size=48, color=BLUE)
+        sub = Text("副标题", font="WenQuanYi Micro Hei", font_size=32).next_to(title, DOWN)
+        end = 0.0
 
-        dur = 2.8        # duration_s from timestamps.json
-        anim_rt = 1.5
-        self.add_subcaption("Introduction to My Topic", duration=dur)
-        self.play(Write(title), run_time=anim_rt)
-        self.wait(max(0, dur - anim_rt))
+        self.add_subcaption("今天我们来学习我的主题。", duration=2.8)  # duration_s from timestamps.json
+        end += 2.8
+        self.play(Write(title), run_time=1.5)
+        wait_until(self, end)
+
+        self.add_subcaption("先看一个例子。", duration=2.1)
+        end += 2.1
+        self.play(FadeIn(sub), run_time=0.8)
+        wait_until(self, end)
 ```
 
 ### Phase 4: Render
 
-Lint first — render only when it passes (agent-sandbox: also for silent videos). Exit code 1 means timing issues; 2 means the simulation was incomplete or invalid. Fix the cause before rendering. 
+Lint first — render only when it passes (agent-sandbox: also for silent videos). Exit code 1 means timing issues; 2 means the simulation was incomplete or invalid. Fix the cause before rendering. (agent-sandbox: the linter runs the script against a stub, not real manim. If exit 2 comes from `Error in <Scene>.construct() at line N` and that line is valid manim code, it is the linter's limitation: render the scene and rely on `check-sync.py` instead of rewriting working code to please the stub. A `Note: no subtitles in …` line is not a failure.)
 ```
 python "<TOOLS_DIR>/lint-subtitles.py" script.py
 ```
@@ -159,6 +175,14 @@ For a silent video, drop `-i voiceover.mp3` and its `-map` / `-c:a` options.
 
 Verify `video.mp4` with `ffprobe`, inspect representative frames for readability and layout, and check rendered audio/video sync when narrated. The linter is a simulation, not a substitute for these checks.
 
+(agent-sandbox) Check sync with the script, not by hand — it compares each rendered subtitle's start with the voiceover line's `start_s`, and the video length with the audio length:
+
+```
+python3 "<TOOLS_DIR>/check-sync.py" concat.txt
+```
+
+Exit 0 means in sync (within 0.3 s). Exit 1 prints `FAIL` lines with the scene, the line number in `narration.txt` order, and how far the picture is ahead or behind. The first `FAIL` is where the drift starts; later ones usually just inherit it. Fix only that scene (an animation longer than its segment, a missing `wait_until`, a scene without narration), re-render it, and run the check again — under the stop rule in Contract. Skip this for a silent video.
+
 ### Phase 6: Check & Deliver (agent-sandbox: replaces upstream's browser viewer)
 
 First check every scene for content running off the frame. Do this before burning in subtitles: the check reads the scene files listed in `concat.txt`, which have none.
@@ -167,7 +191,7 @@ First check every scene for content running off the frame. Do this before burnin
 python3 "<TOOLS_DIR>/check-frames.py" concat.txt
 ```
 
-It samples 2 frames per second and compares each pixel with that frame's background color, so it works for any text or background color. Exit code 1 means something is cut off by the frame edge. Each `FAIL` line names the scene, the time within that scene, the edge, and where along the edge the content is, in manim coordinates (e.g. `FAIL  Scene3_Solve  1.5–2.5s  左边缘内容出框  y 30–45 px（y≈+3.2~+3.5）`). Move or shrink that object, re-render only that scene, and run the check again until it exits 0. `WARN` means content sits within 1.5% of an edge: move it inward unless it is meant to be there. Thin lines crossing an edge (curves, grids, axes) are deliberately not reported. Do not write your own Pillow/numpy code to print frames as text art: this script replaces it. Add `--save-dir bad-frames` to keep the failing frames as PNGs for the user.
+It samples 2 frames per second and compares each pixel with that frame's background color, so it works for any text or background color. Exit code 1 means something is cut off by the frame edge. Each `FAIL` line names the scene, the time within that scene, the edge, and where along the edge the content is, in manim coordinates (e.g. `FAIL  Scene3_Solve  1.5–2.5s  左边缘内容出框  y 30–45 px（y≈+3.2~+3.5）`). Move or shrink that object, re-render only that scene, and run the check again until it exits 0 (at most 3 rounds per scene, per the stop rule in Contract). `WARN` means content sits within 1.5% of an edge: move it inward unless it is meant to be there; a `WARN` alone never blocks delivery. Thin lines crossing an edge (curves, grids, axes) are deliberately not reported. Do not write your own Pillow/numpy code to print frames as text art: this script replaces it. Add `--save-dir bad-frames` to keep the failing frames as PNGs for the user.
 
 The script does not detect overlapping objects. Also extract a few representative frames to check overlap, formula size and colors:
 
@@ -177,7 +201,7 @@ mkdir -p frames && for t in 1 5 10 15; do ffmpeg -loglevel error -y -ss $t -i vi
 
 Then call `upload` for `video.mp4` (and `script.py` if the user may want to edit it). When feedback references a moment (e.g. "at 0:07 the label overlaps"), extract that exact frame and look at it before touching code.
 
-Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run `check-frames.py`, the concat, subtitle and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
+Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run `check-frames.py`, the concat, subtitle, `check-sync.py` and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
 
 ## agent-sandbox 补充说明
 
@@ -192,5 +216,7 @@ Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-
 - **分辨率**：调试用上文的 854×480 / 15fps；用户满意后，把 `config.pixel_width/height` 改成 1920×1080、`frame_rate` 改成 30 重新渲染一次作为交付版本。渲染很快（十几秒的视频几秒钟），但场景很多时分批渲染，避免单条命令超时。
 - **宽和高必须是偶数**（如 854×480、1920×1080）：H.264 编码不接受奇数尺寸，渲染会报 `Failed to encode video segment`。
 - **字幕节奏**：每条字幕 2～6 秒、不超过 25 个字；长句拆成几条。有配音时时长以 `timestamps.json` 为准，无配音时按每秒 4 个字估算。
+- **音画同步**：每段用 `wait_until(self, end)` 收尾，不要写 `self.wait(max(0, dur - used))`（剩 0 秒时 manim 0.22 直接抛 `ValueError`，而且按帧取整的误差会一句句累积）。有配音时每个场景都要有旁白：不说话的片头、片尾会让后面的配音整体提前。渲染后用 `check-sync.py concat.txt` 检查，不要给 manim 的 `play` / `wait` 打补丁、读 `renderer.time` 来"调试"计时。
+- **别陷进循环**：同一个场景的同一个检查改了 3 轮还不过，就停下来交付现有结果，把检查的原始输出和试过的改法告诉用户，由用户决定。
 - **检查出框**：渲染、拼接之后，先运行 `check-frames.py concat.txt`，退出码 0 才算排版合格。不要自己写 Pillow/numpy 代码把帧打印成字符画来"看"：阈值和区域每次都是临时定的，结果时准时不准。脚本报的是场景名、场景内的时间和 manim 坐标，按这些找到对应对象，往里移或缩小，只重渲染那个场景。
 - **交付**：`video.mp4` 放在 `output/<project-slug>/` 下，调用 `upload` 上传。告诉用户用的是哪个音色、字幕是可开关的字幕轨还是已烧进画面。

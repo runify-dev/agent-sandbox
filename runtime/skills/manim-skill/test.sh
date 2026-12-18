@@ -103,6 +103,57 @@ python3 "$T/merge-subtitles.py" concat.txt -o video.srt > log 2>&1 || fail "merg
 grep -q "切线斜率等于 2x" video.srt || fail "合并后的字幕缺少第二个场景"
 grep -q "00:00:02,000 --> 00:00:04,000" video.srt || fail "第二个场景的字幕没有按场景时长后移：$(cat video.srt)"
 
+# 音画同步：两个场景各 2 秒、各一句字幕。配音时间对得上时通过；第一句配音长 0.6 秒时，第二句要报错位
+cat > ts-ok.json <<'JSON'
+{"total_duration_s": 4.0, "subtitles": [
+ {"index": 0, "text": "用定义一步步化简。", "start_s": 0.0, "end_s": 2.0, "duration_s": 2.0},
+ {"index": 1, "text": "切线斜率等于 2x。", "start_s": 2.0, "end_s": 4.0, "duration_s": 2.0}]}
+JSON
+python3 "$T/check-sync.py" concat.txt --timestamps ts-ok.json > log 2>&1 || fail "check-sync.py 把同步的视频报成了错位"
+sed 's/"start_s": 2.0, "end_s": 4.0/"start_s": 2.6, "end_s": 4.6/; s/"total_duration_s": 4.0/"total_duration_s": 4.6/' ts-ok.json > ts-bad.json
+python3 "$T/check-sync.py" concat.txt --timestamps ts-bad.json > log 2>&1 && fail "check-sync.py 没发现错位"
+grep -q "FAIL  Scene2_Graph  第 1 句.*画面比配音早 0.60s" log || fail "check-sync.py 输出不对：$(cat log)"
+
+# 字幕检查：wait(0) 在 manim 0.22 会报错，要提前拦下；没字幕的场景只提示，不算失败；坐标取整、格式化不能让模拟崩掉
+cat > lint.py <<'PY'
+from manim import *
+
+
+class Zero(Scene):
+    def construct(self):
+        self.add_subcaption("一", duration=1.5)
+        self.play(FadeIn(Square()), run_time=1.5)
+        self.wait(max(0, 1.5 - 1.5))
+PY
+python3 "$T/lint-subtitles.py" lint.py > log 2>&1 && fail "lint-subtitles.py 没拦下 wait(0)"
+grep -q "wait(0) raises ValueError" log || fail "lint-subtitles.py wait(0) 的提示不对：$(cat log)"
+cat > lint.py <<'PY'
+from manim import *
+
+
+def wait_until(scene, t):
+    rest = t - scene.time
+    if rest > 0.5 / config.frame_rate:
+        scene.wait(rest + 0.5 / config.frame_rate)
+
+
+class Title(Scene):
+    def construct(self):
+        self.play(FadeIn(Text("标题")), run_time=1)
+
+
+class Body(Scene):
+    def construct(self):
+        axes = Axes()
+        label = Text(f"x = {axes.c2p(1, 2)[0]:.1f}, n = {int(axes.get_x())}, {round(float(axes.width), 1)}")
+        end = 0.0
+        self.add_subcaption("一", duration=2.0)
+        end += 2.0
+        self.play(Write(label), run_time=1.2)
+        wait_until(self, end)
+PY
+python3 "$T/lint-subtitles.py" lint.py > log 2>&1 || fail "lint-subtitles.py 把正常脚本（无字幕片头、坐标取整、wait_until）判成不通过：$(cat log)"
+
 ffmpeg -loglevel error -y -i video_silent.mp4 -i voiceover.mp3 -i video.srt \
     -map 0:v:0 -map 1:a:0 -map 2:s:0 -c:v copy -c:a aac -c:s mov_text -metadata:s:s:0 language=chi \
     -movflags +faststart video.mp4 > log 2>&1 || fail "合入配音和字幕轨"

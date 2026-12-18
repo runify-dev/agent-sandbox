@@ -7,9 +7,13 @@ video's script checks in well under a second. Reports:
 - overlapping subtitles (next one starts before the previous ends)
 - overflows (play/wait extends past the active subtitle's end)
 - subtitles extending beyond the scene's end
+- wait() with a duration <= 0, which manim 0.22 rejects with ValueError (agent-sandbox)
 
-This is a simulation, not a substitute for checking rendered audio/video sync.
-Incomplete simulations and scenes without subtitle coverage never pass.
+This is a simulation, not a substitute for checking rendered audio/video sync
+(agent-sandbox: tools/check-sync.py measures the rendered scenes).
+Incomplete simulations never pass. (agent-sandbox: scenes without subtitles are
+reported as a note instead of failing the check, so silent videos and title cards
+can pass; check-sync.py catches a silent scene that would desync narration.)
 
 Usage: python lint-subtitles.py script.py
 Exit codes: 0 = clean, 1 = issues found, 2 = incomplete or invalid check.
@@ -113,6 +117,14 @@ class DummyMobject(metaclass=DummyMeta):
     __add__ = __radd__ = __sub__ = __rsub__ = lambda self, other: self._op(other)
     __mul__ = __rmul__ = __truediv__ = __rtruediv__ = lambda self, other: self._op(other)
     __neg__ = __pos__ = __abs__ = lambda self: DummyMobject()
+    # agent-sandbox: valid scripts call float()/int()/round() on coordinates and format
+    # them into labels; without these the simulation crashed and the check never passed.
+    __float__ = lambda self: 0.0
+    __int__ = __index__ = lambda self: 0
+    __round__ = lambda self, ndigits=None: 0.0 if ndigits is not None else 0
+
+    def __format__(self, spec):
+        return format(0.0, spec) if spec else "<manim object>"
     __lt__ = __le__ = __gt__ = __ge__ = lambda self, other: False  # False ends while-loops
 
 
@@ -151,6 +163,8 @@ class Timeline:
         self.overlaps = []   # (previous sub, offending sub)
         self.overflows = []  # {sub, line, event, end}
         self._active = None  # subtitle currently covering the clock, if any
+        self.bad_waits = []  # agent-sandbox: wait(<= 0) calls
+        self.error = None    # agent-sandbox: construct() crash, with the script line
 
     def subtitle(self, text, duration, line, offset=0.0):
         dur = checked_duration(duration)
@@ -203,7 +217,11 @@ class InstrumentedScene:
         self.timeline.advance(duration, line, "play")
 
     def wait(self, duration=1.0, **kwargs):
-        self.timeline.advance(duration, caller_line(), "wait")
+        line = caller_line()
+        if isinstance(duration, (int, float)) and duration <= 0:  # agent-sandbox
+            self.timeline.bad_waits.append({"line": line, "duration": duration})
+            return
+        self.timeline.advance(duration, line, "wait")
 
     def move_camera(self, *args, run_time=None, **kwargs):
         line = caller_line()
@@ -333,7 +351,18 @@ def simulate(filepath):
             scene.construct()
             scene.tear_down()
         except Exception as exc:
-            warnings.append(f"Error in {name}.construct(): {exc}")
+            # agent-sandbox: name the script line, and say plainly that the stub may be at fault
+            tb, line = exc.__traceback__, "?"
+            while tb is not None:
+                if tb.tb_frame.f_code.co_filename == filepath:
+                    line = tb.tb_lineno
+                tb = tb.tb_next
+            timeline.error = line
+            warnings.append(
+                f"Error in {name}.construct() at line {line}: {type(exc).__name__}: {exc}. "
+                "The linter runs the script against a stub, not real manim; if this line is valid "
+                "manim code, it is a limitation of the linter: do not rewrite the scene for it, "
+                "render it and verify timing with check-sync.py instead.")
         timelines.append(timeline)
 
     return timelines, warnings
@@ -341,8 +370,12 @@ def simulate(filepath):
 
 def report(timelines, warnings):
     issues = []
-    unchecked = [tl.scene for tl in timelines if not tl.subs]
+    silent = [tl.scene for tl in timelines if not tl.subs and tl.error is None]
     for tl in timelines:
+        for bad in tl.bad_waits:  # agent-sandbox
+            issues.append(f"{tl.scene}, line {bad['line']}: wait({bad['duration']:g}) raises "
+                          "ValueError in manim 0.22 (duration must be > 0); end segments with "
+                          "wait_until(self, end) instead of self.wait(max(0, ...))")
         for previous, sub in tl.overlaps:
             issues.append(f"{tl.scene}, line {sub['line']}: subtitle overlaps the previous one "
                           f"by {previous['end'] - sub['start']:.3f}s")
@@ -350,16 +383,18 @@ def report(timelines, warnings):
             issues.append(f"{tl.scene}, line {item['line']}: animation exceeds subtitle "
                           f"timing by {item['end'] - item['sub']['end']:.3f}s")
         for sub in tl.subs:
-            if sub['end'] > tl.now + TOL:
+            if tl.error is None and sub['end'] > tl.now + TOL:
                 issues.append(f"{tl.scene}, line {sub['line']}: subtitle ends "
                               f"{sub['end'] - tl.now:.3f}s after the scene")
     for issue in issues:
         print(f"Timing issue: {issue}")
     for warning in warnings:
         print(f"Warning: {warning}", file=sys.stderr)
-    if warnings or unchecked or not timelines:
-        print(f"Check incomplete. Unchecked scenes: {', '.join(unchecked) or 'see warnings'}.",
-              file=sys.stderr)
+    if silent:  # agent-sandbox: a note, not a failure
+        print(f"Note: no subtitles in {', '.join(silent)} (silent scenes). With voiceover, "
+              "narration keeps playing through them, so check-sync.py will flag the drift.")
+    if warnings or not timelines:
+        print("Check incomplete: see warnings.", file=sys.stderr)
         return 2
     if issues:
         print("Fix scene timing against measured narration durations, then check again.")
