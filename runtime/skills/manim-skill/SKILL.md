@@ -7,7 +7,7 @@ description: "用 Manim 做教学讲解视频、知识科普动画、数学动�
 agent-sandbox 的修改：description 前加了中文描述；配音改用镜像里预装的离线 Kokoro 中文模型（sherpa-onnx），默认中文女声，
 旁白按中文口语写；会话目录改到 output/；标题和大段文字用 Text + 文泉驿，公式里可以直接写中文（镜像的 LaTeX 换成了 xelatex + xeCJK）；Phase 4 加了合并字幕，Phase 5 同时合入配音和字幕；
 Phase 2 补充了 timestamps.json 的结构；Phase 3 的模板改成按场景绝对时间收尾（wait_until，避免 wait(0) 报错和逐句累积的音画错位）；Phase 5 的音画同步改用 check-sync.py 检查；Phase 6 的网页预览器改成抽帧检查；
-Contract 加了"同一个问题最多改 3 轮"的停止规则；工具：lint-subtitles.py 修了桩对象（float/int/格式化）、无字幕场景不再判失败、会报 wait(<=0)，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py、check-sync.py；
+Contract 加了"同一个问题最多改 3 轮"的停止规则；工具：lint-subtitles.py 修了桩对象（float/int/格式化）、无字幕场景不再判失败、会报 wait(<=0)，tts-generate.py 换了合成后端（见文件头），新增 merge-subtitles.py、check-frames.py、check-sync.py、contact-sheet.py；Phase 6 抽帧检查改成按旁白逐句拼图（contact-sheet.py），并写了看图的规则；
 末尾加了"agent-sandbox 补充说明"。上游的 video_viewer.py 没有带过来。
 -->
 
@@ -173,7 +173,7 @@ ffmpeg -y -i video_silent.mp4 -i voiceover.mp3 -map 0:v:0 -map 1:a:0 \
 
 For a silent video, drop `-i voiceover.mp3` and its `-map` / `-c:a` options.
 
-Verify `video.mp4` with `ffprobe`, inspect representative frames for readability and layout, and check rendered audio/video sync when narrated. The linter is a simulation, not a substitute for these checks.
+Verify `video.mp4` with `ffprobe`, check the contact sheet for readability and layout (Phase 6), and check rendered audio/video sync when narrated. The linter is a simulation, not a substitute for these checks.
 
 (agent-sandbox) Check sync with the script, not by hand — it compares each rendered subtitle's start with the voiceover line's `start_s`, and the video length with the audio length:
 
@@ -193,15 +193,26 @@ python3 "<TOOLS_DIR>/check-frames.py" concat.txt
 
 It samples 2 frames per second and compares each pixel with that frame's background color, so it works for any text or background color. Exit code 1 means something is cut off by the frame edge. Each `FAIL` line names the scene, the time within that scene, the edge, and where along the edge the content is, in manim coordinates (e.g. `FAIL  Scene3_Solve  1.5–2.5s  左边缘内容出框  y 30–45 px（y≈+3.2~+3.5）`). Move or shrink that object, re-render only that scene, and run the check again until it exits 0 (at most 3 rounds per scene, per the stop rule in Contract). `WARN` means content sits within 1.5% of an edge: move it inward unless it is meant to be there; a `WARN` alone never blocks delivery. Thin lines crossing an edge (curves, grids, axes) are deliberately not reported. Do not write your own Pillow/numpy code to print frames as text art: this script replaces it. Add `--save-dir bad-frames` to keep the failing frames as PNGs for the user.
 
-The script does not detect overlapping objects. Also extract a few representative frames to check overlap, formula size and colors:
+The script does not detect overlapping objects, and it skips thin lines, so a curve that runs off the top of the frame is not reported. Check the picture with a contact sheet — one frame per narration line, labeled with its line number, time, scene and text:
 
 ```
-mkdir -p frames && for t in 1 5 10 15; do ffmpeg -loglevel error -y -ss $t -i video.mp4 -vframes 1 frames/f$t.png; done
+python3 "<TOOLS_DIR>/contact-sheet.py" concat.txt
 ```
 
-Then call `upload` for `video.mp4` (and `script.py` if the user may want to edit it). When feedback references a moment (e.g. "at 0:07 the label overlaps"), extract that exact frame and look at it before touching code.
+It prints a table of line number → time in the video, and writes `sheets/sheet-1.png`, `sheet-2.png`, … (9 lines per sheet; a 3-minute video is about 5 sheets). Each frame is taken at 85% of its line, when that line's animations have finished. To get a specific moment, use `--lines 19` (one line, full resolution), `--lines 15-22`, `--scene Scene4_SelfSimilar`, or `--times 7` (seconds into the video, for feedback like "at 0:07 the label overlaps"). Never guess timestamps and extract frames one by one with `ffmpeg -ss`: the table tells you where every line is.
 
-Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run `check-frames.py`, the concat, subtitle, `check-sync.py` and mux steps. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
+If you have a tool that shows you images (e.g. `view_image`):
+
+1. Before viewing, decide what each line *should* show, from the narration and the math — not just "no overlap". E.g. #19 "三个缩小的原图拼在一起" → three small copies, each in its own third, matching the whole curve's shape.
+2. View the sheets once, with a question that names those expectations. Look at several sheets in one call.
+3. Right after viewing, write the conclusion in one or two sentences: which lines are wrong and how. Images are removed from your context later; only what you wrote stays.
+4. Fix those scenes, re-render them, regenerate only their cells (`--lines`), and view those once more. At most 2 rounds of viewing per scene; then deliver and tell the user what still looks wrong.
+
+If you cannot see images, do not analyze pixels with Pillow/numpy: `check-frames.py` and `check-sync.py` are the automated checks. Upload the sheets together with the video so the user can look.
+
+Then call `upload` for `video.mp4` (and `script.py` if the user may want to edit it). When feedback references a moment, take that frame with `--times` and look at it before touching code.
+
+Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-run `check-frames.py`, the concat, subtitle, `check-sync.py` and mux steps, and `contact-sheet.py --lines` for the lines you changed. Do not re-run the mux when nothing changed. When the user wants a line reworded, edit `narration.txt`, re-run TTS (only that line is regenerated), update its `duration_s` in `script.py`, and re-render the scene that contains it.
 
 ## agent-sandbox 补充说明
 
@@ -219,4 +230,6 @@ Iterate: fix the named scenes, lint, re-render **only the affected scenes**, re-
 - **音画同步**：每段用 `wait_until(self, end)` 收尾，不要写 `self.wait(max(0, dur - used))`（剩 0 秒时 manim 0.22 直接抛 `ValueError`，而且按帧取整的误差会一句句累积）。有配音时每个场景都要有旁白：不说话的片头、片尾会让后面的配音整体提前。渲染后用 `check-sync.py concat.txt` 检查，不要给 manim 的 `play` / `wait` 打补丁、读 `renderer.time` 来"调试"计时。
 - **别陷进循环**：同一个场景的同一个检查改了 3 轮还不过，就停下来交付现有结果，把检查的原始输出和试过的改法告诉用户，由用户决定。
 - **检查出框**：渲染、拼接之后，先运行 `check-frames.py concat.txt`，退出码 0 才算排版合格。不要自己写 Pillow/numpy 代码把帧打印成字符画来"看"：阈值和区域每次都是临时定的，结果时准时不准。脚本报的是场景名、场景内的时间和 manim 坐标，按这些找到对应对象，往里移或缩小，只重渲染那个场景。
+- **看画面**：交付前用 `contact-sheet.py concat.txt` 按旁白逐句拼图（每句一格，标着句号、时间、场景和旁白），不要凭猜的时间点一帧帧抽。能看图时：先想好每句应该看到什么（按旁白和数学，不只是"有没有重叠"），带着这些问题一次看完几张图，看完马上用一两句话写下结论；改完只重出改过的句子（`--lines`）再看一次，同一个场景最多看 2 轮。看不到图时，把拼图和视频一起 upload 给用户，不要用 Pillow/numpy 分析像素。
+- **演示要真的成立**：旁白说"放大后重合""三个缩小版拼在一起"，画面就要真的画出这件事（坐标真的拉伸、缩放，曲线真的对得上），能用数值验证的先算一下（比如用 numpy 比较放大前后的曲线差多少），不要只画个示意再在旁白里宣称。
 - **交付**：`video.mp4` 放在 `output/<project-slug>/` 下，调用 `upload` 上传。告诉用户用的是哪个音色、字幕是可开关的字幕轨还是已烧进画面。

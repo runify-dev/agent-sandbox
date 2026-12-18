@@ -116,6 +116,17 @@ sed 's/"start_s": 2.0, "end_s": 4.0/"start_s": 2.6, "end_s": 4.6/; s/"total_dura
 python3 "$T/check-sync.py" concat.txt --timestamps ts-bad.json > log 2>&1 && fail "check-sync.py 没发现错位"
 grep -q "FAIL  Scene2_Graph  第 1 句.*画面比配音早 0.60s" log || fail "check-sync.py 输出不对：$(cat log)"
 
+# 拼图：每句旁白一格，打印句号到时间的对照表；按句号、按时间取单独一格；句号不存在时报错
+python3 "$T/contact-sheet.py" concat.txt > log 2>&1 || fail "contact-sheet.py"
+grep -q "#1   2.0–4.0s" log && grep -q "sheets/sheet-1.png  .*  #0 #1$" log || fail "contact-sheet.py 输出不对：$(cat log)"
+python3 - <<'PY' || fail "contact-sheet.py 的图尺寸不对"
+from PIL import Image
+w, h = Image.open("sheets/sheet-1.png").size
+assert w == 2 * 426 + 4 and h > 240, (w, h)
+PY
+python3 "$T/contact-sheet.py" concat.txt --times 3 -o one > log 2>&1 && grep -q "3.0s$" log || fail "contact-sheet.py --times：$(cat log)"
+python3 "$T/contact-sheet.py" concat.txt --lines 5 > log 2>&1 && fail "contact-sheet.py 没报出不存在的句号"
+
 # 字幕检查：wait(0) 在 manim 0.22 会报错，要提前拦下；没字幕的场景只提示，不算失败；坐标取整、格式化不能让模拟崩掉
 cat > lint.py <<'PY'
 from manim import *
