@@ -4,6 +4,7 @@ name: Release
 #   ghcr.io/<owner>/agent-sandbox-server:<version> / latest
 #   ghcr.io/<owner>/agent-sandbox-runtime:<version> / latest
 # 然后打 amd64 / arm64 两个离线安装包（offline/build.sh），上传到同名 GitHub Release。
+# 配置了阿里云 OSS 时（见 oss 任务），离线包和 install.sh 也会上传到 OSS。
 #
 # 手动运行：
 #   不填 version：从所选分支构建镜像（只打 sha-xxxxxxx 标签），离线包只作为本次运行的 artifact
@@ -273,3 +274,55 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG"
           fi
+
+  # 可选：配置了仓库变量 OSS_BUCKET 才执行，失败不影响 GitHub Release
+  #   Variables：OSS_BUCKET、OSS_REGION，可选 OSS_ENDPOINT、OSS_ADDRESSING_STYLE、OSS_PREFIX（含义见 offline/upload-oss.sh）
+  #   Secrets：  OSS_ACCESS_KEY_ID、OSS_ACCESS_KEY_SECRET
+  oss:
+    name: Upload to Aliyun OSS
+    needs: [prepare, offline]
+    if: ${{ !failure() && !cancelled() && needs.prepare.outputs.release_tag != '' && vars.OSS_BUCKET != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      # 上传脚本用当前版本的；install.sh 用要发布的那个版本的（补传旧版本时两者不同）
+      - uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          path: release-src
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: offline-*
+          path: dist
+          merge-multiple: true
+
+      - name: Install ossutil
+        env:
+          OSSUTIL_VERSION: 2.4.1
+          OSSUTIL_SHA256: 57ee4c56796a40144acd6b0b96b53b4ba75e5cec09c01d8d0313c09a5524022f
+        run: |
+          cd "$RUNNER_TEMP"
+          name="ossutil-$OSSUTIL_VERSION-linux-amd64"
+          curl -fsSL --retry 3 -o ossutil.zip "https://gosspublic.alicdn.com/ossutil/v2/$OSSUTIL_VERSION/$name.zip"
+          echo "$OSSUTIL_SHA256  ossutil.zip" | sha256sum -c -
+          unzip -q ossutil.zip
+          sudo install -m 755 "$name/ossutil" /usr/local/bin/ossutil
+
+      - name: Upload
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+          OSS_REGION: ${{ vars.OSS_REGION }}
+          OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+          OSS_ADDRESSING_STYLE: ${{ vars.OSS_ADDRESSING_STYLE }}
+          OSS_PREFIX: ${{ vars.OSS_PREFIX }}
+          # 只有推送标签发布新版本时才更新入口脚本，补传旧版本时不动
+          OSS_UPDATE_LATEST: ${{ github.event_name == 'push' && '1' || '' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: offline/upload-oss.sh "$VERSION" dist release-src/install.sh

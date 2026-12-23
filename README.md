@@ -36,6 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/runify-dev/agent-sandbox/main/insta
 - 升级：重新执行安装命令，会保留已有的 `.env`
 - 国内服务器：Docker 没装时可以用 `curl -fsSL .../install.sh | sudo MIRROR=aliyun bash` 从阿里云源安装 Docker。脚本只需要下载 `install.sh` 这一个文件；如果 `raw.githubusercontent.com` 不稳定，也可以 `git clone` 仓库后直接执行 `sudo ./install.sh`。GHCR 拉取镜像慢时，可以把镜像同步到自己的仓库并设置 `AGENT_SANDBOX_IMAGE_PREFIX`
 - 离线安装：在能联网的机器上 `docker save` 三个镜像（沙箱服务、运行时、网页搜索用的 SearXNG，名字见 `install.sh`），拷到服务器上 `docker load`，然后用 `AGENT_SANDBOX_SKIP_PULL=1` 执行 `install.sh`。发布页的离线包（`offline/build.sh` 打的）已经包含这三个镜像
+- 发布到阿里云 OSS（可选，维护者用）：在 GitHub 仓库的 Settings → Secrets and variables → Actions 里配置变量 `OSS_BUCKET`、`OSS_REGION`（如 `cn-hangzhou`）和密钥 `OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`，之后每次推送 `v*` 标签都会把离线包和 `install.sh` 传到 `agent-sandbox/v<版本>/`，并更新 `agent-sandbox/install.sh`。其他可选变量见 `offline/upload-oss.sh`
 
 ## 从源码构建与启动（开发）
 
