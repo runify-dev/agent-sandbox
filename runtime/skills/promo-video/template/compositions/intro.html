@@ -1,0 +1,47 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: var(--font); color: #fff; perspective: 1600px; }
+    #in-stage { position: absolute; inset: 0; }
+    #in-icon-wrap {
+      position: absolute; left: 50%; top: 190px; width: 220px; height: 220px; margin-left: -110px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 45%, rgba(238,242,255,0.9), rgba(190,198,255,0.45) 50%, rgba(255,255,255,0.06) 75%);
+      border: 1px solid rgba(255,255,255,0.25);
+      box-shadow: 0 0 80px rgba(112,64,240,0.55), inset 0 1px 0 rgba(255,255,255,0.4);
+      backdrop-filter: blur(14px);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #in-icon { width: 150px; height: 150px; object-fit: contain; }
+    #in-kicker {
+      position: absolute; left: 0; right: 0; top: 455px; text-align: center;
+      font-size: 30px; letter-spacing: 0.42em; color: rgba(200, 210, 255, 0.82); font-weight: 500;
+    }
+    #in-head {
+      position: absolute; left: 0; right: 0; top: 515px; text-align: center;
+      font-size: 120px; font-weight: 600; letter-spacing: 0.04em; line-height: 1.2;
+    }
+    #in-head span {
+      display: inline-block;
+      background: linear-gradient(100deg, #ffffff 10%, #a9c1ff 45%, #b99bff 75%, #ffffff 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      filter: drop-shadow(0 0 24px rgba(20,10,60,0.65));
+    }
+  </style>
+  <div id="root" data-composition-id="intro" data-width="1920" data-height="1080">
+    <div id="in-stage">
+      <div id="in-icon-wrap"><img id="in-icon" src="assets/logos/logo-icon.svg" alt="Nova" /></div>
+      <div id="in-kicker">NOVA · 企业级 AI 应用平台</div>
+      <div id="in-head"><span id="in-h1">3.0</span> <span id="in-h2">全新升级</span></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#in-icon-wrap", { opacity: 0.25, scale: 0.82, y: 30, filter: "blur(6px)" }, { opacity: 1, scale: 1, y: 0, filter: "blur(0px)", duration: 1.0, ease: "power3.out" }, 0);
+    tl.fromTo("#in-kicker", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out" }, 0.5);
+    tl.fromTo("#in-h1", { opacity: 0, y: 60, filter: "blur(14px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 1.0);
+    tl.fromTo("#in-h2", { opacity: 0, y: 60, filter: "blur(14px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 1.5);
+    // 光流转场：整体冲向镜头并模糊
+    tl.to("#in-stage", { scale: 1.35, opacity: 0, filter: "blur(18px)", duration: 0.55, ease: "power2.in" }, 3.55);
+    window.__timelines["intro"] = tl;
+  </script>
+</template>

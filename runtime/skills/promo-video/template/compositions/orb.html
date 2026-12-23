@@ -1,0 +1,178 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: var(--font); color: #fff; }
+    #orb-stage { position: absolute; inset: 0; perspective: 1800px; }
+    .glass {
+      background: linear-gradient(140deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04));
+      border: 1px solid rgba(255,255,255,0.24);
+      backdrop-filter: blur(16px) saturate(140%);
+      box-shadow: 0 30px 80px rgba(6,0,30,0.55), inset 0 1px 0 rgba(255,255,255,0.35);
+    }
+    .head { position: absolute; left: 140px; top: 110px; }
+    .kicker { font-size: 26px; letter-spacing: 0.32em; color: rgba(185,198,255,0.85); font-weight: 500; }
+    .title {
+      margin-top: 14px; font-size: 74px; font-weight: 600; line-height: 1.15;
+      background: linear-gradient(100deg, #ffffff 20%, #b3c6ff 60%, #c3a6ff 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .sub { margin-top: 16px; font-size: 32px; color: rgba(225,230,255,0.78); }
+    /* 飞入的文档 / 图片卡片 */
+    .card { position: absolute; border-radius: 16px; overflow: hidden; }
+    .doc { width: 150px; height: 190px; padding: 22px 18px; }
+    .doc .ln { height: 9px; border-radius: 5px; background: rgba(255,255,255,0.45); margin-bottom: 12px; }
+    .doc .ln.s { width: 60%; }
+    .doc .badge {
+      position: absolute; left: 16px; bottom: 16px; padding: 4px 12px; border-radius: 8px;
+      font-size: 20px; font-weight: 600; letter-spacing: 0.04em; background: rgba(47,107,255,0.85);
+    }
+    .img { width: 210px; height: 146px; border: 1px solid rgba(255,255,255,0.3); box-shadow: 0 20px 50px rgba(6,0,30,0.5); }
+    .img.a { background: linear-gradient(180deg, #ffb17a 0%, #ff6a8a 45%, #4b2a8f 46%, #2a1a5e 100%); }
+    .img.b { background: radial-gradient(circle at 70% 30%, #fff6c2 0 8%, transparent 9%), linear-gradient(160deg, #6fd3ff, #2f6bff 60%, #183b8f); }
+    .img.c { background: linear-gradient(135deg, transparent 0 40%, #2b8a5a 41% 60%, transparent 61%), linear-gradient(200deg, #c9f0d8, #5fc28e 50%, #1f6f4a); }
+    .img.d { background: repeating-linear-gradient(90deg, #8b3df0 0 20px, #7040f0 20px 40px), #7040f0; }
+    /* 检索方式 */
+    #orb-chips { position: absolute; left: 860px; top: 268px; display: flex; gap: 24px; }
+    .chip {
+      height: 68px; padding: 0 34px; border-radius: 34px; display: flex; align-items: center;
+      font-size: 30px; font-weight: 500; color: rgba(235,240,255,0.9); white-space: nowrap;
+    }
+    /* 截图占位面板 */
+    .shot {
+      position: absolute; width: 820px; height: 512px; border-radius: 22px; overflow: hidden;
+    }
+    .shot { background: linear-gradient(140deg, rgba(40,34,92,0.86), rgba(18,16,48,0.9)); }
+    .shot .bar { height: 44px; display: flex; gap: 10px; align-items: center; padding-left: 20px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .shot .bar i { width: 13px; height: 13px; border-radius: 50%; background: rgba(255,255,255,0.35); }
+    .shot .ph {
+      position: absolute; left: 0; right: 0; top: 44px; bottom: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      background: repeating-linear-gradient(135deg, rgba(255,255,255,0.035) 0 18px, transparent 18px 36px);
+    }
+    .ph-tag { font-size: 28px; letter-spacing: 0.3em; color: rgba(190,200,255,0.75); }
+    .ph-name { font-size: 46px; font-weight: 600; }
+    .ph-hint { font-size: 28px; color: rgba(220,225,255,0.6); }
+    #orb-shot1 { left: 880px; top: 380px; z-index: 1; }
+    #orb-shot2 { left: 1000px; top: 330px; width: 760px; height: 475px; }
+    .end { position: absolute; height: 80px; padding: 0 36px; border-radius: 40px; display: flex; align-items: center; gap: 14px; font-size: 32px; font-weight: 600; white-space: nowrap; }
+    .end b { width: 14px; height: 14px; border-radius: 50%; background: #8fb0ff; box-shadow: 0 0 16px #6f95ff; }
+    #orb-rest { left: 690px; top: 330px; }
+    #orb-mcp { left: 690px; top: 640px; }
+    #orb-cap { position: absolute; left: 1000px; top: 850px; width: 760px; text-align: center; font-size: 40px; font-weight: 600; color: rgba(230,235,255,0.92); }
+    svg.lines { position: absolute; inset: 0; z-index: 0; width: 1920px; height: 1080px; overflow: visible; }
+    svg.lines path { fill: none; stroke-linecap: round; }
+  </style>
+  <div id="root" data-composition-id="orb" data-width="1920" data-height="1080">
+    <div id="orb-stage">
+      <svg class="lines" viewBox="0 0 1920 1080">
+        <defs>
+          <linearGradient id="orb-g" gradientUnits="userSpaceOnUse" x1="300" x2="1700" y1="0" y2="0">
+            <stop offset="0" stop-color="#2F6BFF" /><stop offset="0.5" stop-color="#7040F0" /><stop offset="1" stop-color="#8B3DF0" />
+          </linearGradient>
+          <filter id="orb-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">
+            <feGaussianBlur stdDeviation="6" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <g filter="url(#orb-glow)">
+          <path id="orb-b1" d="M 560 455 C 700 380, 820 360, 980 345" stroke="url(#orb-g)" stroke-width="4" />
+          <path id="orb-b2" d="M 590 470 C 820 420, 1050 360, 1220 345" stroke="url(#orb-g)" stroke-width="4" />
+          <path id="orb-b3" d="M 600 490 C 900 450, 1250 380, 1470 345" stroke="url(#orb-g)" stroke-width="4" />
+          <path id="orb-r1" d="M 590 450 C 640 400, 650 372, 700 370" stroke="url(#orb-g)" stroke-width="6" />
+          <path id="orb-r2" d="M 590 580 C 640 640, 650 680, 700 680" stroke="url(#orb-g)" stroke-width="6" />
+          <path id="orb-r3" d="M 960 370 C 980 370, 990 480, 1010 500" stroke="url(#orb-g)" stroke-width="6" />
+          <path id="orb-r4" d="M 900 680 C 960 680, 990 640, 1010 620" stroke="url(#orb-g)" stroke-width="6" />
+          <path id="orb-p1" d="M 590 450 C 640 400, 650 372, 700 370" stroke="#ffffff" stroke-width="6" stroke-dasharray="26 600" />
+          <path id="orb-p2" d="M 590 580 C 640 640, 650 680, 700 680" stroke="#ffffff" stroke-width="6" stroke-dasharray="26 600" />
+        </g>
+      </svg>
+
+      <div class="head" id="orb-head">
+        <div class="kicker">01 · 多模态知识</div>
+        <div class="title">知识，一键汇聚</div>
+        <div class="sub" id="orb-sub">文档与图片，一同汇入知识中枢</div>
+      </div>
+
+      <div class="card doc glass" data-layout-ignore id="orb-d1"><div class="ln"></div><div class="ln"></div><div class="ln s"></div><div class="ln"></div><span class="badge">PDF</span></div>
+      <div class="card doc glass" data-layout-ignore id="orb-d2"><div class="ln"></div><div class="ln s"></div><div class="ln"></div><div class="ln"></div><span class="badge">DOCX</span></div>
+      <div class="card doc glass" data-layout-ignore id="orb-d3"><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln s"></div><span class="badge">XLSX</span></div>
+      <div class="card doc glass" data-layout-ignore id="orb-d4"><div class="ln s"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><span class="badge">MD</span></div>
+      <div data-layout-ignore class="card img a" id="orb-i1"></div>
+      <div data-layout-ignore class="card img b" id="orb-i2"></div>
+      <div data-layout-ignore class="card img c" id="orb-i3"></div>
+      <div data-layout-ignore class="card img d" id="orb-i4"></div>
+
+      <div id="orb-chips">
+        <div class="chip glass" id="orb-c1">语义检索</div>
+        <div class="chip glass" id="orb-c2">以图搜图</div>
+        <div class="chip glass" id="orb-c3">混合检索</div>
+      </div>
+
+      <div class="shot glass" id="orb-shot1">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">知识库管理</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+      <div class="shot glass" id="orb-shot2">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">检索接口</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+
+      <div class="end glass" id="orb-rest"><b></b>REST API</div>
+      <div class="end glass" id="orb-mcp"><b></b>MCP</div>
+      <div id="orb-cap">对外提供检索服务</div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const CX = 960, CY = 526; // 能量球中心（与 bg.js 一致）
+    // 标题
+    tl.fromTo("#orb-head", { opacity: 0, x: -40, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 0.55);
+
+    // 卡片：从画面边缘螺旋吸入能量球
+    const cards = [
+      ["#orb-d1", 250, 540, 150, 190, -14], ["#orb-i2", 1420, 150, 210, 146, 10],
+      ["#orb-d3", 1720, 760, 150, 190, 12], ["#orb-i4", 420, 940, 210, 146, -8],
+      ["#orb-i1", 860, 130, 210, 146, 8], ["#orb-d2", 1700, 330, 150, 190, -10],
+      ["#orb-i3", 1360, 930, 210, 146, -12], ["#orb-d4", 170, 760, 150, 190, 9],
+    ];
+    cards.forEach(([sel, cx, cy, w, h, rot], i) => {
+      const start = 0.7 + i * 0.17;
+      const th = (70 * Math.PI) / 180;
+      const vx = cx - CX, vy = cy - CY;
+      const mx = CX + 0.5 * (vx * Math.cos(th) - vy * Math.sin(th));
+      const my = CY + 0.5 * (vx * Math.sin(th) + vy * Math.cos(th));
+      gsap.set(sel, { left: cx - w / 2, top: cy - h / 2 });
+      tl.fromTo(sel, { opacity: 0, x: vx * 0.25, y: vy * 0.25, rotation: rot * 2, scale: 1.1, filter: "blur(10px)" },
+        { opacity: 1, x: 0, y: 0, rotation: rot, scale: 1, filter: "blur(0px)", duration: 0.55, ease: "power3.out" }, start - 0.35);
+      tl.to(sel, { x: mx - cx, y: my - cy, rotation: rot + 120, scale: 0.45, opacity: 0.3, filter: "blur(6px)", duration: 0.85, ease: "power1.in" }, start + 0.35);
+      tl.to(sel, { x: CX - cx, y: CY - cy, rotation: rot + 260, scale: 0.04, opacity: 0, duration: 0.7, ease: "power2.in" }, start + 1.2);
+    });
+
+    // 能量球左移后：三种检索方式
+    tl.to("#orb-sub", { opacity: 0, duration: 0.3 }, 3.9);
+    tl.fromTo(["#orb-c1", "#orb-c2", "#orb-c3"], { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, ease: "power3.out" }, 4.5);
+    tl.fromTo("#orb-shot1", { opacity: 0, rotationY: -38, rotationX: 6, x: 220, z: -300 }, { opacity: 1, rotationY: -12, rotationX: 4, x: 0, z: 0, duration: 1.0, ease: "expo.out" }, 4.7);
+    const beams = ["#orb-b1", "#orb-b2", "#orb-b3"], chips = ["#orb-c1", "#orb-c2", "#orb-c3"];
+    beams.forEach((b, i) => {
+      const t0 = 5.0 + i * 0.75;
+      tl.fromTo(b, { strokeDasharray: 1100, strokeDashoffset: 1100, opacity: 1 }, { strokeDashoffset: 0, duration: 0.4, ease: "power2.out" }, t0);
+      tl.fromTo(chips[i], { background: "rgba(255,255,255,0.08)", borderColor: "rgba(255,255,255,0.24)" },
+        { background: "rgba(80,110,255,0.42)", borderColor: "rgba(170,190,255,0.9)", duration: 0.25 }, t0 + 0.3);
+      tl.to(b, { opacity: 0.25, duration: 0.4 }, t0 + 0.75);
+    });
+    tl.to("#orb-shot1", { rotationY: -6, duration: 1.6, ease: "none" }, 5.7);
+
+    // 对外检索服务：REST API 与 MCP
+    tl.to(["#orb-c1", "#orb-c2", "#orb-c3", "#orb-b1", "#orb-b2", "#orb-b3"], { opacity: 0, y: -20, duration: 0.35, ease: "power2.in" }, 7.3);
+    tl.to("#orb-shot1", { opacity: 0, rotationY: 50, x: 200, duration: 0.5, ease: "power2.in" }, 7.3);
+    tl.fromTo("#orb-shot2", { opacity: 0, rotationY: -50, x: 220 }, { opacity: 1, rotationY: -14, x: 0, duration: 0.9, ease: "expo.out" }, 7.7);
+    tl.fromTo(["#orb-rest", "#orb-mcp"], { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.5, stagger: 0.2, ease: "back.out(1.8)" }, 7.7);
+    ["#orb-r1", "#orb-r2"].forEach((p, i) => tl.fromTo(p, { strokeDasharray: 300, strokeDashoffset: 300 }, { strokeDashoffset: 0, duration: 0.4, ease: "power2.out" }, 7.6 + i * 0.2));
+    ["#orb-r3", "#orb-r4"].forEach((p, i) => tl.fromTo(p, { strokeDasharray: 300, strokeDashoffset: 300 }, { strokeDashoffset: 0, duration: 0.4, ease: "power2.out" }, 8.2 + i * 0.15));
+    ["#orb-p1", "#orb-p2"].forEach((p, i) => tl.fromTo(p, { strokeDashoffset: 0, opacity: 0 }, { strokeDashoffset: -1252, opacity: 1, duration: 2.0, ease: "none" }, 8.0 + i * 0.25));
+    tl.fromTo("#orb-cap", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 7.9);
+    tl.to("#orb-shot2", { rotationY: -8, duration: 1.8, ease: "none" }, 8.6);
+
+    // 光流转场
+    tl.to("#orb-stage", { scale: 1.3, opacity: 0, filter: "blur(18px)", duration: 0.5, ease: "power2.in" }, 9.75);
+    window.__timelines["orb"] = tl;
+  </script>
+</template>
