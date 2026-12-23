@@ -48,7 +48,22 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl enable --now docker >/dev/null 2>&1 || true
 fi
 docker info >/dev/null 2>&1 || die "Docker 未运行"
-docker compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（docker compose 命令）"
+# Compose v2 有两种装法：插件（docker compose）和独立命令（docker-compose），都支持；v1 不支持。
+# sudo 的 PATH 可能不含 /usr/local/bin（CentOS / RHEL），所以独立命令再按绝对路径找一次
+COMPOSE=()
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE=(docker compose)
+else
+  for c in docker-compose /usr/local/bin/docker-compose; do
+    v="$("$c" version --short 2>/dev/null)" || continue
+    v="${v#v}"
+    case "${v%%.*}" in
+      '' | *[!0-9]* | 0 | 1) ;;
+      *) COMPOSE=("$c"); break ;;
+    esac
+  done
+fi
+[ "${#COMPOSE[@]}" -gt 0 ] || die "未检测到 Docker Compose v2：docker compose 和 docker-compose 都不可用，或 docker-compose 是 v1"
 
 # 2. 目录与 compose 文件（每次安装 / 升级都覆盖，配置都在 .env 里）
 log "安装目录 $INSTALL_DIR，数据目录 $DATA_DIR"
@@ -238,7 +253,7 @@ SEARXNG_IMAGE="${SEARXNG_IMAGE:-$SEARXNG_DEFAULT_IMAGE}"
 search_on() { case ",${COMPOSE_PROFILES:-}," in *,search,*) return 0 ;; *) return 1 ;; esac; }
 if [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
   log "拉取镜像（运行时镜像约 3GB，首次需要一些时间）"
-  docker compose pull sandbox-server
+  "${COMPOSE[@]}" pull sandbox-server
   docker pull "$RUNTIME_IMAGE"
   if search_on; then
     docker pull "$SEARXNG_IMAGE" || true
@@ -250,7 +265,7 @@ if search_on && ! docker image inspect "$SEARXNG_IMAGE" >/dev/null 2>&1; then
   export COMPOSE_PROFILES=
 fi
 log "启动服务"
-docker compose up -d
+"${COMPOSE[@]}" up -d
 
 # 5. 等待就绪
 URL="http://127.0.0.1:${SANDBOX_PORT:-8090}/healthz"
@@ -263,15 +278,15 @@ for _ in $(seq 1 60); do
   API Key:   见 $ENV_FILE 中的 SANDBOX_API_KEY
   数据目录:  $DATA_DIR
 
-  查看日志:  cd $INSTALL_DIR && docker compose logs -f
-  修改配置:  编辑 $ENV_FILE 后执行 cd $INSTALL_DIR && docker compose up -d
+  查看日志:  cd $INSTALL_DIR && ${COMPOSE[*]} logs -f
+  修改配置:  编辑 $ENV_FILE 后执行 cd $INSTALL_DIR && ${COMPOSE[*]} up -d
   升级:      重新执行安装命令（可加 VERSION=x.y.z）
-  卸载:      cd $INSTALL_DIR && docker compose down（数据目录需手动删除）
+  卸载:      cd $INSTALL_DIR && ${COMPOSE[*]} down（数据目录需手动删除）
 
 EOF
     exit 0
   fi
   sleep 2
 done
-docker compose logs --tail 50
+"${COMPOSE[@]}" logs --tail 50
 die "服务未能在 2 分钟内就绪，请检查上面的日志"
