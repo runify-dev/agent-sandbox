@@ -239,6 +239,68 @@ def test_code():
     assert D.clean_grid(*keep) == keep, "普通表格不能动"
 
 
+def test_slides():
+    from pptx import Presentation
+    from pptx.util import Pt
+    deck = Presentation()
+    W, H = deck.slide_width, deck.slide_height
+
+    def add(items, hidden=False):
+        s = deck.slides.add_slide(deck.slide_layouts[6])
+        for x, y, size, text in items:
+            box = s.shapes.add_textbox(int(W * x), int(H * y), W // 4, H // 12)
+            box.text_frame.text = text
+            box.text_frame.paragraphs[0].runs[0].font.size = Pt(size)
+        if hidden:
+            s._element.set("show", "0")
+        return s
+    add([(0.1, 0.5, 60, "智能问数系统"), (0.1, 0.7, 40, "2026 年 3 月")])
+    add([(0.1, 0.3, 90, "1"), (0.3, 0.4, 100, "目录"), (0.6, 0.2, 50, "产品介绍"), (0.6, 0.1, 50, "www.example.com")])
+    add([(0.4, 0.05, 48, "客户背景"), (0.1, 0.06, 40, "某某医药"), (0.1, 0.02, 14, "内部资料"), (0.1, 0.4, 24, "公司介绍")])
+    add([(0.1, 0.05, 48, "隐藏的页")], hidden=True)
+    s = add([(0.1, 0.4, 24, "正文")])
+    g = s.shapes.add_group_shape()
+    box = g.shapes.add_textbox(0, 0, W // 4, H // 12)
+    box.text_frame.text = "组合里的标题"
+    deck.save("deck.pptx")
+    info = D.slide_info("deck.pptx")
+    assert [info[n]["parts"] for n in range(1, 6)] == [["智能问数系统"], ["目录"], ["某某医药", "客户背景"], ["隐藏的页"], ["组合里的标题"]], info
+    assert [n for n in info if info[n]["hidden"]] == [4]
+    assert D.slide_info("no.ppt") == {}
+
+    def b(page, text, kind="text", images=()):
+        return {"type": kind, "level": 1 if kind == "heading" else None, "text": text, "images": list(images), "page": [page, page]}
+    pic = "![](images/p6_1.png)"
+    assert D.AUTO_ALT.sub("", pic + "\n\n图形用户界面, 表格\n\nAI 生成的内容可能不正确。") == pic
+    same = [b(p, "目录", "text") for p in (2,)] + [b(2, "产品介绍"), b(2, "客户案例和更多内容")]
+    again = [b(7, "目录"), b(7, "产品介绍"), b(7, "客户案例和更多内容")]
+    long = "这是一句足够长的正文，用来把这一页撑到上限附近。"
+    blocks = [b(1, "智能问数系统"), b(1, "2026 年 3 月")] + same + [b(3, "01", "heading"), b(3, "客户背景"), b(3, "某某医药"), b(3, "| | |", "table"), *[b(3, long) for _ in range(12)]]
+    blocks += [b(4, "隐藏的页"), b(4, "不该入库"), b(5, "组合里的标题"), *[b(5, long) for _ in range(40)], b(6, pic, "image", ["images/p6_1.png"])] + again
+    blocks += [b(3, "讲稿甲", "footnote"), b(5, "讲稿甲", "footnote")]
+    removed = []
+    info[7] = {"parts": ["目录"], "hidden": False}
+    rows = D.by_slide(blocks, info, removed)
+    d = Path("deck.ingest")
+    d.mkdir()
+    D.write_content(d, rows)
+    content, rows = D.load_content(d), D.read_jsonl(d / "blocks.jsonl")
+    p = {"max_chars": 250, "min_chars": 100, "max_table": 750, "heading_patterns": [], "exclude": []}
+    for hidden in (False, True):
+        cs, ex = D.build_chunks(content, rows, {**p, "include_hidden": hidden})
+        D.number(cs)
+        assert not D.coverage(content, cs, ex)
+        assert all(c["pages"][0] == c["pages"][1] for c in cs), "一段不能跨页"
+        assert ("不该入库" in "".join(c["text"] for c in cs)) == hidden
+    cs = D.build_chunks(content, rows, p)[0]
+    assert [sum(c["pages"][0] == n for c in cs) for n in (1, 2, 3, 4, 6, 7)] == [1, 1, 1, 0, 1, 0], [c["pages"] for c in cs]
+    assert sum(c["pages"][0] == 5 for c in cs) > 2, "很长的一页要拆开"
+    three = next(c for c in cs if c["pages"][0] == 3)
+    assert three["heading_path"] == ["智能问数系统", "某某医药 客户背景"] and three["text"].count("客户背景") == 1 and "备注：讲稿甲" in three["text"], three
+    assert sorted(x["type"] for x in removed) == ["empty", "repeated_note"], removed
+    assert D.picture_pages(content, rows) == [6]
+
+
 class Fake(http.server.BaseHTTPRequestHandler):
     status, uploaded, created = "completed", b"", 0
 
@@ -368,6 +430,7 @@ def main():
     assert chunks("e.md.ingest")[0]["text"] == whole
     test_batches()
     test_code()
+    test_slides()
 
     # 出错时说清楚原因
     assert "没有配置文档提取服务" in run("extract", "a.pdf", "--force", code=1, DOC_PARSE_URL="", SANDBOX_TCP_FORWARDS="")

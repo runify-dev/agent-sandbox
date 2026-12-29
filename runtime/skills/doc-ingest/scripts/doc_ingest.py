@@ -33,7 +33,8 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.2"
+VERSION = "1.3"
+SLIDE_EXT = {".ppt", ".pptx", ".odp"}
 TEXT_EXT = {".md", ".markdown", ".txt"}
 CSV_EXT = {".csv", ".tsv"}
 SERVICE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif",
@@ -830,6 +831,114 @@ def mark_chapters(blocks, removed):
     return out
 
 
+def slide_info(src):
+    """每页的标题和是否隐藏。很多 PPT 的标题只是放在页面上方的普通文本框，没有用标题占位符，
+    所以按位置和字号认；同一行的几个文本框（「某公司」「客户背景」）合成一个标题。读不了时返回空"""
+    try:
+        import pptx
+        deck = pptx.Presentation(str(src))
+        height = deck.slide_height or 1
+        out = {}
+        for n, slide in enumerate(deck.slides, 1):
+            rows = []
+
+            def walk(shapes, fx=lambda v: v, fy=lambda v: v):
+                for s in shapes:
+                    x, y = fx(s.left or 0), fy(s.top or 0)
+                    if s.shape_type == 6:  # 组合里的坐标是另一套，换算回页面上的
+                        off, ext = s._element.grpSpPr.find(".//{*}chOff"), s._element.grpSpPr.find(".//{*}chExt")
+                        if off is None or ext is None:
+                            walk(s.shapes, fx, fy)
+                            continue
+                        kx = (s.width or 0) / (int(ext.get("cx")) or 1)
+                        ky = (s.height or 0) / (int(ext.get("cy")) or 1)
+                        ox, oy, gx, gy = int(off.get("x")), int(off.get("y")), s.left or 0, s.top or 0
+                        walk(s.shapes, lambda v, f=fx, k=kx, o=ox, g=gx: f(g + (v - o) * k), lambda v, f=fy, k=ky, o=oy, g=gy: f(g + (v - o) * k))
+                        continue
+                    if not s.has_text_frame:
+                        continue
+                    text = re.sub(r"\s+", " ", s.text_frame.text).strip()
+                    if CJK_ONLY.search(text):  # 竖排的「目 录」
+                        text = re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff]$)", "", text) if len(text) <= 4 else text
+                    if len(re.sub(r"[\W\d_]", "", text)) < 2 or len(text) > 60 or re.fullmatch(r"\S*(?:www\.|://|@)\S*", text):
+                        continue
+                    size = max((r.font.size.pt for p in s.text_frame.paragraphs for r in p.runs if r.font.size), default=0)
+                    main = s.is_placeholder and s.placeholder_format.type in (1, 3)  # TITLE、CENTER_TITLE
+                    rows.append((y / height, x, size, text, main))
+            walk(slide.shapes)
+            top = [r for r in rows if r[4]] or [r for r in rows if r[3].lower() in ("目录", "contents", "agenda")] or [r for r in rows if r[0] < 0.25]
+            big = max((r[2] for r in top or rows), default=0)
+            # 上方没有就取全页最大的字，如封面、目录、结束页
+            pool = [r for r in top if not r[2] or r[2] > 0.6 * big] or [r for r in rows if r[2] == big]
+            parts = []
+            if pool:
+                y = min(r[0] for r in pool)
+                parts = [r[3] for r in sorted(pool, key=lambda r: r[1]) if abs(r[0] - y) < 0.04]
+                if len("".join(parts)) > 60:
+                    parts = parts[:1]
+            out[n] = {"parts": parts, "hidden": slide._element.get("show") == "0"}
+        return out
+    except Exception:  # 老格式 .ppt、.odp，或者文件不规范：退回用提取结果里的第一行当标题
+        return {}
+
+
+CJK_ONLY = re.compile(r"^[\u4e00-\u9fff ]+$")
+AUTO_ALT = re.compile(r"(?:\n\n[^\n]*)?\n\n(?:AI 生成的内容可能不正确。?|AI-generated content may be incorrect\.?)"
+                      r"|\n\n[^\n]*(?:已自动生成说明|Description automatically generated)[^\n]*")
+
+
+def by_slide(blocks, slides, removed):
+    """PPT 一页讲一件事：每页一个标题，备注放回所在的页。隐藏页、重复页在这里做标记，分段时排除"""
+    pages = {}
+    for b in blocks:
+        pages.setdefault(b["page"][0], []).append(b)
+    out, seen, seen_notes = [], {}, set()
+    for n in sorted(pages):
+        meta = slides.get(n, {"parts": [], "hidden": False})
+        body, notes = [], []
+        for b in pages[n]:
+            if b["type"] == "footnote":
+                notes.append(b)
+            elif not b["images"] and not norm(b["text"]):  # 用来画边框的空表格
+                removed.append({"page": n, "type": "empty", "text": b["text"]})
+            else:
+                if b["type"] == "heading":
+                    b.update(type="text", level=None)
+                body.append(b)
+        parts = meta["parts"]
+        if not parts:
+            first = next((b["text"] for b in body if b["type"] == "text" and len(b["text"]) <= 40 and len(re.sub(r"[\W\d_]", "", b["text"])) >= 2), None)
+            parts = [first] if first else []
+        # 标题移到最前面，正文里不再重复
+        for x in {norm(p) for p in parts}:
+            hit = next((b for b in body if b["type"] in ("text", "list") and norm(b["text"]) == x), None)
+            if hit:
+                body.remove(hit)
+        title = " ".join(re.sub(r"\s+", " ", p) for p in parts) or f"第 {n} 页"
+        head = {"type": "heading", "level": 0 if n == 1 and parts else 1, "text": title, "images": [], "page": [n, n], "slide": True}
+        key = norm(title + "".join(re.sub(r"!\[\]\([^)]*\)", "", b["text"]) for b in body))
+        mark = {}
+        if meta["hidden"]:
+            mark["skip"] = "隐藏页"
+        elif len(key) >= 10 and key in seen and not notes:
+            mark["skip"] = "重复页"
+        else:
+            seen.setdefault(key, n)
+        said = "\n\n".join(b["text"] for b in notes)
+        if notes and norm(said) in seen_notes and not meta["hidden"]:
+            removed.append({"page": n, "type": "repeated_note", "text": said})
+        elif notes:
+            if not meta["hidden"]:
+                seen_notes.add(norm(said))
+            for i, b in enumerate(notes):
+                b.update(type="text", text=("备注：" if i == 0 else "") + b["text"])
+            body += notes
+        for b in [head] + body:
+            b.update(mark)
+            out.append(b)
+    return out
+
+
 def decode(raw):
     for enc in ("utf-8-sig", "gb18030", "utf-16"):
         try:
@@ -916,13 +1025,13 @@ def compare_text_layer(src, text, page_chars):
             "missing_numbers": [k for k, _ in miss.most_common(8)]}
 
 
-def read_result(data, d, nums, is_pdf, tag):
+def read_result(data, d, nums, by_page, tag):
     """解开一批的结果：图片写到 images/，返回 middle_json。nums 是这一批各页在原文件里的页码"""
     mid, rename = None, {}
 
     def new_name(base):
         # 服务按页序从 0 编号，改成原文件的页码，和分段里的页码对得上，各批之间也不会重名
-        m = re.match(r"page_(\d+)_(.+)", base) if is_pdf else None
+        m = re.match(r"page_(\d+)_(.+)", base) if by_page else None
         if not m:
             return tag + base
         k = int(m[1])
@@ -1001,7 +1110,7 @@ def cmd_extract(a):
         shutil.rmtree(d / "images", ignore_errors=True)
         mid = None
         for i, (nums, data) in enumerate(results):
-            part = read_result(data, d, nums, src.suffix.lower() == ".pdf", f"b{i + 1}_" if len(results) > 1 else "")
+            part = read_result(data, d, nums, ext == ".pdf" or ext in SLIDE_EXT, f"b{i + 1}_" if len(results) > 1 else "")
             if mid is None:
                 mid = part
             else:
@@ -1020,6 +1129,11 @@ def cmd_extract(a):
                 sheets = None
         # OCR 模式下的文字层（如果有）是别的软件识别的，不一定可靠，不用
         blocks, removed, page_chars = from_middle(mid, sheets, TextLayer(src) if paged and mode == "txt" else None, paged)
+        for b in blocks:
+            if b["type"] == "image" and not paged:
+                b["text"] = AUTO_ALT.sub("", b["text"])
+        if ext in SLIDE_EXT:
+            blocks = by_slide(blocks, slide_info(src) if ext == ".pptx" else {}, removed)
         engine = "mineru " + str(parse.get("parser_version") or mid["metadata"]["producer"].get("version", ""))
         opts_mode = mode
     if not any(b["type"] != "heading" for b in blocks):
@@ -1043,11 +1157,24 @@ def cmd_extract(a):
                     "text_layer": layer,
                     # 只有以图为主、几乎没有文字的页才记
                     "sparse_pages": [p["page"] for p in page_chars if p["chars"] < 50]
-                    if ext == ".pdf" else []},
+                    if ext == ".pdf" else picture_pages(content, read_jsonl(d / "blocks.jsonl")) if ext in SLIDE_EXT else []},
         "split": None, "result": None, "status": "extracted", "kb_document_id": None,
     }
     save_info(d, info)
     summary(d, info)
+
+
+def picture_pages(content, blocks):
+    """标题以外几乎没有字、只有图片的 PPT 页；图里的字不会提取。封面本来字就少，不算"""
+    n, pics = collections.Counter(), set()
+    for b in blocks:
+        if b.get("skip"):
+            continue
+        if b["images"]:
+            pics.add(b["page"][0])
+        if b["type"] != "heading":
+            n[b["page"][0]] += 20 * (b["page"][0] == 1) + len(norm(re.sub(r"!\[\]\([^)]*\)", "", content[b["start"]:b["end"]])))
+    return [p for p in sorted(pics) if n[p] < 20]
 
 
 def summary(d, info):
@@ -1069,7 +1196,9 @@ def summary(d, info):
 
 def extract_warnings(info):
     e, out = info["extract"], []
-    if e["sparse_pages"]:
+    if e["sparse_pages"] and "." + info["file"]["type"] in SLIDE_EXT:
+        out.append(f"第 {compact(e['sparse_pages'])} 页除了标题几乎只有图片，图里的字没有转成文字，搜不到")
+    elif e["sparse_pages"]:
         out.append(f"第 {compact(e['sparse_pages'])} 页几乎没有文字，可能是空白页、整页图片或漏提取")
     t = e.get("text_layer") or {}
     if t.get("low_pages"):
@@ -1133,6 +1262,9 @@ def heading_levels(content, blocks, pats=()):
             heads.append((b, t, m and m[1]))
     out, last = {}, None  # last: (原级别, 换算后的级别, 章号)
     for i, (b, t, chapter) in enumerate(heads):
+        if b.get("slide"):  # PPT 每页的标题都是同一级，第一页的标题是整份的标题
+            out[b["id"]] = 2 if b["level"] else 0
+            continue
         raw = b["level"] if b["level"] is not None else 1
         lv = heading_level(t, raw)
         if b.get("chapter"):
@@ -1217,6 +1349,9 @@ def build_chunks(content, blocks, p):
     pats = [re.compile(x) for x in p["heading_patterns"]]
     drop = [x.strip().lower() for x in p["exclude"]]
     levels = heading_levels(content, blocks, pats)
+    slides, base_limit, long_page = any(b.get("slide") for b in blocks), limit, {}
+    for b in blocks if slides else ():
+        long_page[b["page"][0]] = long_page.get(b["page"][0], 0) + b["end"] - b["start"] + 2
     path, chunks, excluded = [], [], []   # path: [(level, title)]
     cur, pending, skip_level, notes_path = [], [], None, []
 
@@ -1240,6 +1375,11 @@ def build_chunks(content, blocks, p):
         s, e, text = b["start"], b["end"], content[b["start"]:b["end"]]
         head = b["type"] == "heading"
         title = re.sub(r"^#+ ", "", text)
+        if b.get("skip") and not (b["skip"] == "隐藏页" and p.get("include_hidden")):
+            excluded.append({"start": s, "end": e, "reason": b["skip"]})
+            continue
+        if slides:  # 略长的一页不拆开
+            limit = base_limit * 1.5 if long_page[b["page"][0]] <= base_limit * 1.5 else base_limit
         if not head and b["type"] == "text" and len(text) <= 60 and any(x.search(text) for x in pats):
             head, title = True, text
         if head:
@@ -1302,6 +1442,7 @@ def build_chunks(content, blocks, p):
         cur.extend(pending)
     flush()
 
+    limit = base_limit
     # 太短的段并到同一上级标题下的相邻段
     def common(a, b):
         out = []
@@ -1316,6 +1457,8 @@ def build_chunks(content, blocks, p):
         if any(u["prefix"] for u in ub) or ua[-1]["suffix"] or any(ua[-1]["end"] <= z["start"] < ub[0]["start"] for z in excluded):
             return False
         if (a["path"][-1:] == ["脚注"]) != (b["path"][-1:] == ["脚注"]):
+            return False
+        if slides and ua[-1]["b"]["page"][0] != ub[-1]["b"]["page"][0]:  # PPT 不跨页合并
             return False
         pa, pb, total = a["path"], b["path"], ub[-1]["end"] - ua[0]["start"]
         if pa == pb:
@@ -1376,9 +1519,12 @@ def cmd_split(a):
     exclude = [] if a.exclude == "" else re.split(r"[,，]", a.exclude) if a.exclude else DEFAULT_EXCLUDE
     p = {"max_chars": mx, "min_chars": a.min_chars if a.min_chars is not None else mx // 8,
          "max_table": a.max_table or mx * 3, "heading_patterns": a.heading_pattern, "exclude": exclude}
+    blocks = read_jsonl(d / "blocks.jsonl")
+    if any(b.get("skip") for b in blocks):
+        p["include_hidden"] = a.include_hidden
     if (info.get("split") or {}).get("manual"):
         print("注意：重新分段会丢掉之前的手工调整（merge / cut）")
-    chunks, excluded = build_chunks(content, read_jsonl(d / "blocks.jsonl"), p)
+    chunks, excluded = build_chunks(content, blocks, p)
     if not chunks:
         die("没有分出任何段，检查 --exclude 是不是把正文排除了")
     write_jsonl(d / "chunks.jsonl", number(chunks))
@@ -1387,8 +1533,13 @@ def cmd_split(a):
     info["status"] = "split"
     save_info(d, info)
     print(sizes(chunks) + f"（上限 {mx}）")
-    if excluded:
-        print(f"按 --exclude 排除了 {sum(x['end'] - x['start'] for x in excluded)} 字（{'、'.join(exclude)}），不入库")
+    named = [x for x in excluded if x["reason"] not in ("隐藏页", "重复页")]
+    if named:
+        print(f"按 --exclude 排除了 {sum(x['end'] - x['start'] for x in named)} 字（{'、'.join(exclude)}），不入库")
+    for why, how in (("隐藏页", "放映时不显示，要入库加 --include-hidden"), ("重复页", "和前面的页内容相同")):
+        nums = sorted({b["page"][0] for b in blocks if b.get("skip") == why})
+        if nums and any(x["reason"] == why for x in excluded):
+            print(f"{why}没有入库：第 {compact(nums, 40)} 页（{how}）")
     print()
     run_check(d, info, content, chunks)
 
@@ -1587,6 +1738,8 @@ def run_check(d, info, content, chunks):
     ocr = info["extract"]["engine"].startswith("mineru") and (info["file"]["type"] == "pdf" or info["extract"].get("mode") == "ocr")
     names = split_names(content)
     sus = {c["id"]: suspicious(c, limit, names, ocr) for c in chunks}
+    if "." + info["file"]["type"] in SLIDE_EXT:  # PPT 的要点本来就没有句号
+        sus = {k: [x for x in v if x != "结尾没有句号"] for k, v in sus.items()}
     sus = {k: v for k, v in sus.items() if v}
     flags = {b["start"]: b["flag"] for b in read_jsonl(d / "blocks.jsonl") if b.get("flag")}
     for c in chunks:
@@ -1653,7 +1806,7 @@ def cmd_outline(a):
         b = blocks[i]
         t = re.sub(r"^#+ ", "", content[b["start"]:b["end"]])
         nxt = next((blocks[j]["start"] for j in heads if j > i), len(content))
-        print("  " * levels[b["id"]] + clip(t, 50) + f"  [{'p%d, ' % b['page'][0] if paged else ''}{nxt - b['end']} 字]")
+        print("  " * levels[b["id"]] + clip(t, 50) + f"  [{'p%d, ' % b['page'][0] if paged else ''}{nxt - b['end']} 字]" + (f"  {b['skip']}" if b.get("skip") else ""))
     body = [b for b in blocks if b["type"] == "text" and b["end"] - b["start"] > 20]
     if body:
         print("\n正文抽样：")
@@ -1712,6 +1865,7 @@ def main():
     p.add_argument("--max-table", type=int, help="表格超过它才按行拆，默认上限的 3 倍")
     p.add_argument("--heading-pattern", action="append", default=[], metavar="正则", help="把匹配的短段落当标题，可写多次，如 '^第.{1,4}条'")
     p.add_argument("--exclude", metavar="标题,标题", help="不入库的章节，默认 参考文献,References,Bibliography,书末索引；写成空串表示都要")
+    p.add_argument("--include-hidden", action="store_true", help="PPT 的隐藏页也入库，默认不入库")
     p.set_defaults(f=cmd_split)
     p = sub.add_parser("check", help="重新检查完整性")
     p.add_argument("dir")
