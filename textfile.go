@@ -354,6 +354,7 @@ func handleEdit(m *Manager, w http.ResponseWriter, r *http.Request) {
 			writeError(w, CodeFileAccess, "save file: "+err.Error())
 			return
 		}
+		m.repeats.filesChanged(t.Scope, t.Session)
 	}
 	// 对修改前后的内容脱敏后再算 diff：脱敏不改变行数，diff 的行号仍然正确，截断时也不会漏出半截 secret
 	diff, truncated := unifiedDiff(filepath.ToSlash(rel), mk.mask(before), mk.mask(after))

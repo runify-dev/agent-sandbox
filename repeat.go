@@ -12,7 +12,8 @@ import (
 // 外层的 agent 平台不一定有防护，所以在工具这一层打断：
 // 连续第 repeatNoticeAt 次得到相同输出时，在结果里加 notice；
 // 已经连续 repeatRefuseAt-1 次相同时，同样的代码不再执行，直接返回错误。
-// 代码有任何改动、输出有任何变化（比如轮询时进度变了），计数都从头开始。
+// 代码有任何改动、输出有任何变化（比如轮询时进度变了），计数都从头开始；
+// 通过文件接口写入或编辑了文件也从头开始：改完脚本再跑同一条命令是正常的调试，不是重复。
 const (
 	repeatNoticeAt = 3
 	repeatRefuseAt = 6
@@ -72,6 +73,22 @@ func (t *repeatTracker) record(key sandboxKey, req *ExecRequest, res *ExecResult
 			"这段代码已经连续执行了 %d 次，输出完全相同，再执行一次结果也不会变。"+
 				"不要再发同样的代码：换一种思路，或者停下来把目前的结果和卡住的地方告诉用户。"+
 				"连续 %d 次相同后会拒绝执行。", st.count, repeatRefuseAt-1)
+	}
+}
+
+// filesChanged 在文件接口写入或编辑文件后调用，受影响的对话重新计数。
+// 长期空间（session 为空）对这个 scope 的所有对话可见，所以全部重新计数
+func (t *repeatTracker) filesChanged(scope, session string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if session != "" {
+		delete(t.m, sandboxKey{Scope: scope, Session: session})
+		return
+	}
+	for k := range t.m {
+		if k.Scope == scope {
+			delete(t.m, k)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,50 @@ func TestRepeatTrackerSessionsIndependent(t *testing.T) {
 	tr.reset(a)
 	if err := tr.check(a, req); err != nil {
 		t.Fatalf("session a refused after reset: %v", err)
+	}
+}
+
+// 改完文件再跑同一条命令是正常的调试，写入和编辑后都要重新计数
+func TestRepeatTrackerFileChangeResets(t *testing.T) {
+	c1, c2 := sandboxKey{Scope: "u1", Session: "c1"}, sandboxKey{Scope: "u1", Session: "c2"}
+	other := sandboxKey{Scope: "u2", Session: "c1"}
+	req := &ExecRequest{Language: "bash", Code: "python3 build.py"}
+	const (
+		write = "print(1)\n"
+		edit  = `{"edits":[{"old":"1","new":"2"}]}`
+		noop  = `{"edits":[{"old":"1","new":"2"},{"old":"2","new":"1"}]}`
+		miss  = `{"edits":[{"old":"nope","new":"2"}]}`
+	)
+	for _, tc := range []struct {
+		name, method, path, body string
+		reset                    []sandboxKey
+	}{
+		{"write", "PUT", "/v1/files/u1/build.py?session=c1", write, []sandboxKey{c1}},
+		{"edit", "PATCH", "/v1/files/u1/build.py?session=c1", edit, []sandboxKey{c1}},
+		{"edit without change", "PATCH", "/v1/files/u1/build.py?session=c1", noop, nil},
+		{"failed edit", "PATCH", "/v1/files/u1/build.py?session=c1", miss, nil},
+		{"read", "GET", "/v1/files/u1/build.py?session=c1&view=text", "", nil},
+		{"write user space", "PUT", "/v1/files/u1/lib.py", write, []sandboxKey{c1, c2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			e.sessionFile(t, "build.py", write, 0o644)
+			keys := []sandboxKey{c1, c2, other}
+			for _, k := range keys {
+				for range repeatRefuseAt - 1 {
+					e.m.repeats.record(k, req, &ExecResult{Stderr: "same error"})
+				}
+				if e.m.repeats.check(k, req) == nil {
+					t.Fatalf("%v should be refused before the request", k)
+				}
+			}
+			e.do(t, tc.method, tc.path, tc.body)
+			for _, k := range keys {
+				allowed := e.m.repeats.check(k, req) == nil
+				if want := slices.Contains(tc.reset, k); allowed != want {
+					t.Errorf("%v: allowed=%v, want %v", k, allowed, want)
+				}
+			}
+		})
 	}
 }

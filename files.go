@@ -131,6 +131,7 @@ func handleUpload(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Reques
 		writeError(w, CodeFileAccess, "save file: "+err.Error())
 		return
 	}
+	m.repeats.filesChanged(t.Scope, t.Session)
 	m.journalFileOp(t, "file_write", filepath.ToSlash(rel), func(e *journalEntry) { e.Size = &n })
 	writeOK(w, map[string]any{"path": filepath.ToSlash(rel), "size": n})
 }
