@@ -1,13 +1,13 @@
 ---
 name: pdf
 description: "处理 PDF 文件：读取和提取文字、表格、图片，合并、拆分、旋转、加水印、加密解密，用 reportlab 生成 PDF，填写 PDF 表单，扫描件 OCR（中文 chi_sim）。用户提到 PDF 文件或要生成 PDF 时使用。 Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill."
-related: docx, data-visualization, theme-factory, canvas-design, xlsx, analyze
+related: docx, data-visualization, theme-factory, canvas-design, xlsx, analyze, doc-ingest
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 pdf 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/pdf），Apache License 2.0，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；补充说明末尾加了“要配合的其他技能”一表；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/pdf/ 下的绝对路径；
-"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
+"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。OCR 处加了指向 doc-ingest 的说明。正文其余内容未改。
 -->
 
 # PDF Processing Guide
@@ -309,7 +309,7 @@ with open("encrypted.pdf", "wb") as output:
 | Extract tables | pdfplumber | `page.extract_tables()` |
 | Create PDFs | reportlab | Canvas or Platypus |
 | Command line merge | qpdf | `qpdf --empty --pages ...` |
-| OCR scanned PDFs | pytesseract | Convert to image first |
+| OCR scanned PDFs | `doc-ingest` 技能（agent-sandbox） | `doc-ingest extract file.pdf`，见末尾补充说明 |
 | Fill PDF forms | pdf-lib or pypdf (see FORMS.md) | See FORMS.md |
 
 ## Next Steps
@@ -339,7 +339,7 @@ with open("encrypted.pdf", "wb") as output:
   styles["Normal"].fontName = "WQY"             # Platypus：Normal、Title、Heading1… 每个用到的样式都要改
   ```
   中文段落在 Paragraph 里要能自动换行，给样式加 `wordWrap="CJK"`。
-- **OCR 中文**：`pytesseract.image_to_string(image, lang="chi_sim+eng")`；`pytesseract`、`pdf2image` 已预装。
+- **OCR**：把扫描件、图片转成文字用 `doc-ingest` 技能（RapidOCR，中文识别率更高，能还原表格和双栏），不要用上文的 pytesseract 示例。只有要给扫描件加一层可搜索的文字、输出仍是 PDF 时才用 `pytesseract.image_to_pdf_or_hocr(image, lang="chi_sim+eng", extension="pdf")`；`pytesseract`、`pdf2image` 已预装。
 - FORMS.md 里的 `convert_pdf_to_images.py <pdf> <目录>` 不会创建输出目录，先 `mkdir -p <目录>`。
 - **命令行**：`qpdf`、`pdftotext`、`pdfimages`、`pdftoppm` 可用；`pdftk` 没有安装，用 qpdf 或 pypdf 代替。
 - **没有 PyMuPDF（fitz）**，不要安装；渲染页面用 `pdftoppm` 或 pypdfium2。
@@ -348,6 +348,7 @@ with open("encrypted.pdf", "wb") as output:
 
   | 需要 | 技能 | 怎么接到 PDF 里 |
   |---|---|---|
+  | 要提取全文、分段、导入知识库，或识别扫描件、图片里的文字 | `doc-ingest` | 不用本技能的读取方法，直接 `doc-ingest extract 文件`，再按它的步骤分段和检查 |
   | 排版复杂的报告（目录、页眉页脚、多级标题、长表格） | `docx` | 先按 docx 技能做成 Word，再用 `soffice.py --convert-to pdf` 转 PDF，比用 reportlab 手排省事 |
   | 图表 | `data-visualization` | 用 matplotlib 画成 PNG（`dpi=200`）存到 `assets/`，reportlab 里用 `platypus.Image(路径, width, height)` 插入，宽度不超过页面可用宽度 |
   | 配色 | `theme-factory` | 颜色用在标题、表头底纹、强调文字上；中文字体只有文泉驿，按上文注册 |

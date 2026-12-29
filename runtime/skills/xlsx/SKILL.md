@@ -1,7 +1,7 @@
 ---
 name: xlsx
 description: "创建、读取、编辑、修复 Excel 表格（.xlsx / .xlsm / .csv / .tsv）：生成带公式、格式、图表的表格，清洗整理数据，修改用户上传的表格，公式重算和错误检查（recalc），财务模型，表格格式转换。交付物是 Excel 表格文件时使用。 Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \'the xlsx in my downloads\') — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved."
-related: explore-data, analyze, financial-statements, variance-analysis, pdf, data-visualization, web-research
+related: explore-data, analyze, financial-statements, variance-analysis, pdf, data-visualization, web-research, doc-ingest
 license: Complete terms in LICENSE.txt
 ---
 <!--
@@ -126,6 +126,7 @@ lone edited cell mid-row is the commonest silent error · guard denominators tha
 
   | 需要 | 技能 | 怎么接到 Excel 里 |
   |---|---|---|
+  | 要提取全文、分段、导入知识库，或识别图片里的文字 | `doc-ingest` | 不用本技能的读取方法，直接 `doc-ingest extract 文件`，再按它的步骤分段和检查 |
   | 表格里的图表 | （本技能） | 用 openpyxl 原生图表（上文写了要设的选项），能跟数据联动；**不要**用 matplotlib 画成图片插进表格 |
   | 拿到一份陌生的表，先摸清结构和数据质量 | `explore-data` | 先摸清表头行、合并单元格、空值和异常值，再写处理脚本 |
   | 要回答"为什么变了""哪组更好"这类问题 | `analyze` | 结论写进单独的"说明"工作表；表格本身仍按本技能写公式、格式 |

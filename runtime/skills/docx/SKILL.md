@@ -1,13 +1,13 @@
 ---
 name: docx
 description: "创建、读取、编辑 Word 文档（.docx / .dotx）：生成排版规范的报告、方案、总结、合同、公文、信函（目录、标题、页码、页眉页脚、表格、图片），修改用户上传的 Word（改内容、查找替换、插图片），修订（track changes）、批注、接受修订，doc 转 docx，读取 Word 内容。用户要 Word、docx、文档、报告的 Word 版时使用。 Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation."
-related: data-visualization, svg-creation, theme-factory, analyze, web-research, pdf, xlsx
+related: data-visualization, svg-creation, theme-factory, analyze, web-research, pdf, xlsx, doc-ingest
 license: Complete terms in LICENSE.txt
 ---
 <!--
 本文件改编自 Anthropic 的 docx 技能（https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/docx），Apache License 2.0，许可证见同目录 LICENSE.txt。
 agent-sandbox 的修改：frontmatter 加了 related（常配合的技能，ctx skills 搜索结果里列出）；补充说明末尾加了“要配合的其他技能”一表；description 前加了中文描述（ctx skills 搜索用）；脚本路径改成 /opt/skills/docx/ 下的绝对路径；
-"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。正文其余内容未改。
+"依赖缺了就安装"改成禁止安装（依赖都预装在镜像里）；末尾加了"agent-sandbox 补充说明"一节。读取内容处加了指向 doc-ingest 的说明（提取分段、识别图中文字）。正文其余内容未改。
 -->
 
 # DOCX creation, editing, and analysis
@@ -18,7 +18,7 @@ A `.docx` is a ZIP archive of XML files. Choose your approach by task:
 |---|---|
 | **Create** a new document | Write a `docx` (npm) script — see gotchas below |
 | **Edit** an existing document | unpack → edit `word/document.xml` → `zip` (docx-js cannot open existing files) |
-| **Read** content | `pandoc -t markdown file.docx` |
+| **Read** content | `pandoc -t markdown file.docx`；提取分段、入库、识别图中文字改用 `doc-ingest` 技能（agent-sandbox） |
 
 > Script paths below are absolute paths under `/opt/skills/docx/` (agent-sandbox: upstream used paths relative to this skill's directory).
 
@@ -120,6 +120,7 @@ The script writes `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `co
 
   | 需要 | 技能 | 怎么接到 Word 里 |
   |---|---|---|
+  | 要提取全文、分段、导入知识库，或识别图片里的文字 | `doc-ingest` | 不用本技能的读取方法，直接 `doc-ingest extract 文件`，再按它的步骤分段和检查 |
   | 图表 | `data-visualization` | Word 这里没有可用的原生图表：用 matplotlib 画成 PNG（宽约 6.3 英寸、`dpi=200`，中文字体按它的说明）存到 `assets/`，用 `ImageRun` 插入（要写 `type: "png"`），宽度不超过版心 |
   | 流程图、架构图、示意图 | `svg-creation` | 画好 SVG 后用 `svgkit.py check 图.svg --width 1600 -o assets/图.png` 渲染成 PNG 再插入 |
   | 配色 | `theme-factory` | 主题色用在标题样式、表头底纹（`shading.fill`）、强调文字上，不带 `#`；字体按它的中文对照 |

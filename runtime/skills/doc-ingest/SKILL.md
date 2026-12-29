@@ -1,6 +1,6 @@
 ---
 name: doc-ingest
-description: "文档入库、知识库分段：把 PDF、扫描件、图片、Word、PPT、Excel 提取成 Markdown，再切成知识库分段（chunks.jsonl）。用户说导入知识库、文档切片、文档分段、文档拆分、提取文档内容、扫描件转文字、图片文字识别、OCR、PDF 转 Markdown、论文解析、合同或制度入库、检查分段完整不完整时用。脚本处理正文，只看目录和抽样，不用通读全文，省 token。Document ingestion for RAG: OCR, PDF to Markdown, chunking, completeness check."
+description: "文档入库、知识库分段：把 PDF、扫描件、图片、Word（docx）、PPT（pptx）、Excel（xlsx）提取成 Markdown，再切成知识库分段（chunks.jsonl）。用户说导入知识库、文档切片、文档分段、文档拆分、提取文档内容、扫描件转文字、图片文字识别、OCR、PDF 转 Markdown、论文解析、合同或制度入库、检查分段完整不完整时用。脚本处理正文，只看目录和抽样，不用通读全文，省 token。Document ingestion for RAG: OCR, PDF to Markdown, chunking, completeness check."
 related: pdf, docx, xlsx
 ---
 <!--
