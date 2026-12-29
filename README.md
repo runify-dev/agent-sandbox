@@ -116,6 +116,7 @@ SANDBOX_API_KEY=xxxxxxxxxxxxxxxx go run .
 | 20003 | 活跃容器数达到 `SANDBOX_MAX_SESSIONS` |
 | 20004 | 沙箱正在执行代码，不能销毁 |
 | 20005 | 创建、执行或销毁容器时 Docker 出错 |
+| 20006 | 这个对话里同一段代码已经连续 5 次输出完全相同，这次没有执行，见「重复执行」 |
 | **文件** | |
 | 30001 | 路径包含非法字符 |
 | 30002 | 需要文件路径，传的是根目录 |
@@ -203,6 +204,8 @@ SANDBOX_API_KEY=xxxxxxxxxxxxxxxx go run .
 - `approvable`：用户能否自己批准。50001 的 `host` 在 `SANDBOX_EGRESS_APPROVABLE` 范围内时为 `true`，`message` 也会改成 `host xxx is not in allowlist and has not been approved; ...`，业务后端可以问用户是否允许，同意后调 `PUT /v1/scopes/{scope}/egress`（一次传所有 host）授权再重新执行，见「网络授权」。50002、50003 永远是 `false`，用户批准了也解决不了
 - 只在 `SANDBOX_NETWORK=proxy` 时有；`none` 模式下完全断网，没有代理，无法记录
 - 模型能直接看到这个字段，不需要解析输出；建议在提示词里告诉模型「看到 `needs_user_action` 时不要重试，告诉用户需要放行哪个域名」
+
+**重复执行**：模型偶尔会退化成反复发同一条命令（代码一字不差、输出一模一样，中间没有新的推理）。同一个 session 里同一段代码（`language` + `code`）连续第 3 次得到相同输出（`stdout`、`stderr`、`exit_code`、`timed_out` 都相同）时，`data` 里多一个 `notice`，提醒模型换思路或停下来告诉用户；连续 5 次相同之后，同样的代码不再执行，返回 `20006`。代码有任何改动、或者输出变了（比如轮询时进度在走），计数从头开始；要等一个长时间不变的状态时，在一条命令里循环等到它变化（如 `until test -f done.flag; do sleep 5; done`），不要反复发同一条查询。
 
 代码本身出错（异常、非 0 退出、超时）不算接口错误：`code` 仍然是 0，看 `data` 里的 `exit_code` / `timed_out`。常见的接口错误：`20001` `20002` 参数不对，`40001` `40002` `env` 的变量名不合法或是保留名，`20003` 容器数达到上限，`40008` `40009` scope 里存有 secret 但读不出来。
 

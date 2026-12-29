@@ -36,6 +36,7 @@ const (
 	CodeTooManySandboxes = 20003 // 活跃容器数达到 SANDBOX_MAX_CONTAINERS
 	CodeSandboxBusy      = 20004 // 沙箱正在执行代码，不能销毁
 	CodeSandboxError     = 20005 // 创建、执行或销毁容器时 Docker 出错
+	CodeRepeatedExec     = 20006 // 同样的代码已经连续多次得到相同输出，不再执行，见 repeat.go
 
 	// 文件
 	CodeInvalidPath      = 30001 // 路径包含非法字符

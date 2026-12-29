@@ -49,13 +49,15 @@ def run_command(code: str, api_key: str, scope: str = "test", session: str = "",
                    HTTP 请求会多等 30 秒
 
     返回:
-        成功（exit_code 为 0、没有超时、没有截断、没有被拦截的网络请求）: 只返回 stdout 字符串
+        成功（exit_code 为 0、没有超时、没有截断、没有被拦截的网络请求、没有 notice）: 只返回 stdout 字符串
         其他情况返回完整的统一响应，方便看出错原因:
         代码出错: {"code": 0, "message": "ok",
                    "data": {"stdout", "stderr", "exit_code", "timed_out", "truncated", "duration_ms",
-                            "needs_user_action"（有请求被拦截时才有）}}
+                            "needs_user_action"（有请求被拦截时才有）,
+                            "notice"（同一段代码连续多次输出相同时才有，照它说的换思路或停下来）}}
         接口失败: {"code": 非 0, "message": "错误原因", "data": null}
-                  比如 20001 language 不对，20003 容器数达到上限，40002 用了保留的环境变量名
+                  比如 20001 language 不对，20003 容器数达到上限，40002 用了保留的环境变量名，
+                  20006 同一段代码已经连续多次输出相同、这次没有执行（不要再发同样的代码）
 
     网络访问:
         沙箱只能访问白名单里的网站和用户批准过的网站，内网地址和允许端口以外的端口始终不能访问。
@@ -107,7 +109,8 @@ def run_command(code: str, api_key: str, scope: str = "test", session: str = "",
             and data.get("exit_code") == 0
             and not data.get("timed_out")
             and not data.get("truncated")
-            and not data.get("needs_user_action")):
+            and not data.get("needs_user_action")
+            and not data.get("notice")):
         return data.get("stdout", "")
     return result
 

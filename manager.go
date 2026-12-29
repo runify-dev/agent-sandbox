@@ -61,6 +61,8 @@ type ExecResult struct {
 	DurationMs int64  `json:"duration_ms"`
 	// 这次执行期间被白名单代理拦截的请求，同一项去重；没有时不返回这个字段
 	NeedsUserAction []userAction `json:"needs_user_action,omitempty"`
+	// 同样的代码连续多次得到相同输出时的提醒，写给模型看，见 repeat.go；没有时不返回这个字段
+	Notice string `json:"notice,omitempty"`
 }
 
 // sandboxKey 标识一个容器：scope 是数据归属（如用户），session 是其中一次对话，可以为空
@@ -87,6 +89,7 @@ type Manager struct {
 	egressNets   []*net.IPNet   // proxy 模式下沙箱所在 internal 网络的网段
 	egressEvents *egressMonitor // 代理的拦截事件，按容器 IP 分发给正在执行的 exec
 	netIndex     *netIndex      // 容器 IP -> scope，代理据此查 scope 的网络授权
+	repeats      repeatTracker  // 每个对话里连续重复的执行，见 repeat.go
 }
 
 func NewManager(cfg *Config) (*Manager, error) {
@@ -197,10 +200,20 @@ func (m *Manager) Exec(ctx context.Context, req *ExecRequest) (*ExecResult, erro
 	}
 	mk := newMasker(secrets)
 
+	key := sandboxKey{Scope: req.Scope, Session: req.Session}
+	if err := m.repeats.check(key, req); err != nil {
+		return nil, err
+	}
+
 	// 先记下命令再执行：执行中服务重启或容器被重置，日志里也能看到这条没跑完的命令，见 journal.go
 	jid := m.journalExecStart(req, mk)
 	res, err := m.exec(ctx, req, scopeVals, mk)
 	m.journalExecEnd(req, jid, mk, res, err)
+	if err != nil {
+		m.repeats.reset(key)
+	} else {
+		m.repeats.record(key, req, res)
+	}
 	return res, err
 }
 
@@ -302,6 +315,7 @@ func (m *Manager) Remove(scope, session string, purge bool) error {
 	for k, s := range m.sandboxes {
 		if match(k) {
 			delete(m.sandboxes, k)
+			m.repeats.reset(k)
 			if s.containerID != "" {
 				ids = append(ids, s.containerID)
 			}
@@ -344,6 +358,7 @@ func (m *Manager) reapIdle() {
 	for k, s := range m.sandboxes {
 		if s.inflight == 0 && time.Since(s.lastUsed) > m.cfg.IdleTTL {
 			delete(m.sandboxes, k)
+			m.repeats.reset(k)
 			if s.containerID != "" {
 				ids = append(ids, s.containerID)
 			}

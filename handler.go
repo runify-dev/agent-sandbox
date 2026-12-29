@@ -104,6 +104,10 @@ func handleExec(cfg *Config, m *Manager, w http.ResponseWriter, r *http.Request)
 			writeError(w, CodeTooManySandboxes, err.Error())
 			return
 		}
+		if ae := (*apiError)(nil); errors.As(err, &ae) && ae.code == CodeRepeatedExec {
+			writeError(w, ae.code, ae.msg) // 模型在重复同一条命令，不是服务出错，不记错误日志
+			return
+		}
 		slog.Error("exec failed", "scope", req.Scope, "session", req.Session, "error", err)
 		writeAPIError(w, err, CodeSandboxError) // secret 读取失败时是 4000x，其余是 Docker 错误
 		return
