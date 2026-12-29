@@ -4,7 +4,8 @@
 #   sudo ./offline-install.sh
 #
 # 可用环境变量（写在 sudo 后面，如 sudo SANDBOX_BIND=0.0.0.0 ./offline-install.sh）：
-#   INSTALL_DIR / DATA_DIR / SANDBOX_BIND / SANDBOX_PORT，含义同 install.sh
+#   INSTALL_DIR / DATA_DIR / SANDBOX_BIND / SANDBOX_PORT，以及 .env 里的其他配置（如 SANDBOX_CPUS=4），含义同 install.sh。
+#   第一次安装时会写进 .env；升级时已有的值不覆盖，要改请编辑 .env
 #
 # @VERSION@ / @ARCH@ 由 offline/build.sh 打包时替换。
 set -euo pipefail

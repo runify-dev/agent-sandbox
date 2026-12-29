@@ -33,7 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/runify-dev/agent-sandbox/main/insta
 - 服务由 Docker Compose 管理（`restart: unless-stopped`），Docker 本身由 systemd 管理并开机自启，不需要额外的 systemd 服务
 - 默认只监听 `127.0.0.1:8090`。需要给其他机器上的 MaxKB 调用时，在 `.env` 里设置 `SANDBOX_BIND=0.0.0.0` 并配好防火墙
 - 指定版本：`curl -fsSL .../install.sh | sudo VERSION=0.1.0 bash`
-- 升级：重新执行安装命令，会保留已有的 `.env`
+- 修改配置：编辑 `/opt/agent-sandbox/.env`（列出了所有可改的配置，每项有说明，注释掉的是默认值），再执行 `cd /opt/agent-sandbox && docker compose up -d`
+- 第一次安装时可以直接传配置，会写进 `.env`：`curl -fsSL .../install.sh | sudo SANDBOX_BIND=0.0.0.0 SANDBOX_CPUS=2 bash`
+- 升级：重新执行安装命令，会保留已有的 `.env`，新版本增加的配置项以注释形式补在末尾；已有的值不会被命令行传的值覆盖
 - 国内服务器：Docker 没装时可以用 `curl -fsSL .../install.sh | sudo MIRROR=aliyun bash` 从阿里云源安装 Docker。脚本只需要下载 `install.sh` 这一个文件；如果 `raw.githubusercontent.com` 不稳定，也可以 `git clone` 仓库后直接执行 `sudo ./install.sh`。GHCR 拉取镜像慢时，可以把镜像同步到自己的仓库并设置 `AGENT_SANDBOX_IMAGE_PREFIX`
 - 离线安装：在能联网的机器上 `docker save` 三个镜像（沙箱服务、运行时、网页搜索用的 SearXNG，名字见 `install.sh`），拷到服务器上 `docker load`，然后用 `AGENT_SANDBOX_SKIP_PULL=1` 执行 `install.sh`。发布页的离线包（`offline/build.sh` 打的）已经包含这三个镜像
 - 离线包分卷：GitHub Release 单个文件必须小于 2GiB，离线包太大时会切成 `.tar.part00`、`.tar.part01`……。把同一架构的所有分卷和 `.tar.sha256` 下载到同一个目录，校验后合并解压（没有分卷时直接 `tar -xf` 那个 `.tar`）：

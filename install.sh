@@ -12,23 +12,35 @@
 #   MIRROR=aliyun 安装 Docker 时使用阿里云镜像源（国内服务器）
 #   AGENT_SANDBOX_SKIP_PULL=1  不拉取镜像（离线安装：先用 docker load 导入镜像）
 #   AGENT_SANDBOX_IMAGE_PREFIX 镜像仓库前缀，默认 ghcr.io/runify-dev/，可改为自建的镜像仓库
+#   SANDBOX_CPUS、SANDBOX_MEMORY_MB、SANDBOX_TCP_FORWARDS 等：.env 里的配置都可以这样传，会写进 .env（已有的值不覆盖）
 #   SEARXNG_IMAGE 网页搜索服务的镜像，默认 Docker Hub 上的 searxng/searxng，拉取慢时可换成镜像站（也可以写在 .env 里）
 #
 # 脚本只需要下载这一个文件，compose 配置和 SearXNG 配置内嵌在下面的 write_compose、write_searxng_settings 中。
 #
-# 重复执行即为升级：保留已有的 .env（包括 API key），拉取新镜像并重启服务。
+# 重复执行即为升级：保留已有的 .env（包括 API key），补上新版本增加的配置项（注释状态），拉取新镜像并重启服务。
 set -euo pipefail
 
 REPO_RAW="https://raw.githubusercontent.com/runify-dev/agent-sandbox/main"
 INSTALL_DIR="${INSTALL_DIR:-/opt/agent-sandbox}"
+# 升级时以 .env 里的数据目录为准
+if [ -f "$INSTALL_DIR/.env" ]; then
+  old_data="$(sed -n 's/^SANDBOX_DATA_ROOT=//p' "$INSTALL_DIR/.env" | tail -1 | tr -d "\"'")"
+  if [ -n "$old_data" ]; then
+    [ -z "${DATA_DIR:-}" ] || [ "$DATA_DIR" = "$old_data" ] || echo "WARN: 忽略 DATA_DIR=$DATA_DIR，沿用 .env 里的 $old_data" >&2
+    DATA_DIR="$old_data"
+  fi
+fi
 DATA_DIR="${DATA_DIR:-$INSTALL_DIR/data}"
 VERSION="${VERSION:-latest}"
+GIVEN_BIND="${SANDBOX_BIND:-}"
+GIVEN_PORT="${SANDBOX_PORT:-}"
 SANDBOX_BIND="${SANDBOX_BIND:-127.0.0.1}"
 SANDBOX_PORT="${SANDBOX_PORT:-8090}"
 # 要和 write_compose 里 searxng 服务的默认镜像一致
 SEARXNG_DEFAULT_IMAGE="searxng/searxng:2026.12.12-24d2ed53d"
 
 log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 if [ "$(id -u)" -ne 0 ] && [ -z "${AGENT_SANDBOX_ALLOW_NONROOT:-}" ]; then
@@ -97,7 +109,14 @@ services:
       SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1024}
       SANDBOX_CPUS: ${SANDBOX_CPUS:-1.0}
       SANDBOX_MAX_SESSIONS: ${SANDBOX_MAX_SESSIONS:-100}
+      SANDBOX_DEFAULT_TIMEOUT: ${SANDBOX_DEFAULT_TIMEOUT:-60}
       SANDBOX_MAX_TIMEOUT: ${SANDBOX_MAX_TIMEOUT:-600}
+      SANDBOX_IDLE_TTL: ${SANDBOX_IDLE_TTL:-10m}
+      SANDBOX_PIDS_LIMIT: ${SANDBOX_PIDS_LIMIT:-256}
+      SANDBOX_TMP_MB: ${SANDBOX_TMP_MB:-512}
+      SANDBOX_MAX_OUTPUT_KB: ${SANDBOX_MAX_OUTPUT_KB:-1024}
+      SANDBOX_MAX_UPLOAD_MB: ${SANDBOX_MAX_UPLOAD_MB:-2048}
+      SANDBOX_JOURNAL_MAX_KB: ${SANDBOX_JOURNAL_MAX_KB:-5120}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # 挂载源路径由宿主机上的 dockerd 解析，所以服务容器内外的路径必须一致
@@ -201,10 +220,127 @@ if [ ! -f "$INSTALL_DIR/searxng/settings.yml" ]; then
   write_searxng_settings >"$INSTALL_DIR/searxng/settings.yml"
 fi
 
-# 3. 配置：已有 .env 时只更新版本，其余保持不变
+# 3. 配置：已有 .env 时更新版本、补上缺少的配置项，已有的值保持不变
 ENV_FILE="$INSTALL_DIR/.env"
+# 可选配置：每段是几行说明加一行「变量=默认值」，段之间空一行。默认值要和 write_compose 里的一致（install_test.go 会检查）
+env_options() {
+  cat <<'OPTIONS'
+# 每个沙箱容器的 CPU 核数上限。扫描件识别、配音、视频渲染时 1 核偏慢，建议 2～4
+SANDBOX_CPUS=1.0
+
+# 每个沙箱容器的内存上限（MB）
+SANDBOX_MEMORY_MB=1024
+
+# 同时存在的沙箱容器上限，按服务器内存估算：容器数 × SANDBOX_MEMORY_MB
+SANDBOX_MAX_SESSIONS=100
+
+# 沙箱空闲多久后回收（文件会保留）
+SANDBOX_IDLE_TTL=10m
+
+# 每个沙箱容器的进程数上限
+SANDBOX_PIDS_LIMIT=256
+
+# 沙箱里 /tmp 的大小（MB），占用算在内存上限里
+SANDBOX_TMP_MB=512
+
+# 一次执行的默认超时（秒），不能大于 SANDBOX_MAX_TIMEOUT
+SANDBOX_DEFAULT_TIMEOUT=60
+
+# 一次执行的最大超时（秒），处理视频、整本扫描件时可以调大
+SANDBOX_MAX_TIMEOUT=600
+
+# 单个上传文件的大小上限（MB）
+SANDBOX_MAX_UPLOAD_MB=2048
+
+# stdout、stderr 各自最多返回多少 KB
+SANDBOX_MAX_OUTPUT_KB=1024
+
+# 每个对话的命令日志大小上限（KB），0 表示不记录
+SANDBOX_JOURNAL_MAX_KB=5120
+
+# 沙箱网络：proxy 只能经白名单代理访问外网，none 完全断网（网页搜索、TCP 转发也不能用）
+SANDBOX_NETWORK=proxy
+
+# 允许访问的端口
+SANDBOX_EGRESS_PORTS=80,443
+
+# 允许访问的内网地址段，逗号分隔，如内部 pip 源、业务接口：10.1.2.3/32。内网域名还要加进 SANDBOX_EGRESS_ALLOWLIST
+SANDBOX_EGRESS_PRIVATE_CIDRS=
+
+# 用户可以自己批准开通的范围，逗号分隔：*、example.com、*.example.com、IP、CIDR；空表示不能自己批准
+SANDBOX_EGRESS_APPROVABLE=
+
+# 网络授权的默认有效期，不能大于 SANDBOX_EGRESS_GRANT_MAX_TTL
+SANDBOX_EGRESS_GRANT_TTL=720h
+
+# 网络授权有效期的上限
+SANDBOX_EGRESS_GRANT_MAX_TTL=720h
+
+# TCP 转发（连数据库用），格式 监听端口=目标主机:端口，逗号分隔。沙箱里连 sandbox-egress-proxy:监听端口。
+# 8888=searxng:8080 是网页搜索用的，要保留，例如 8888=searxng:8080,5432=10.0.0.8:5432
+SANDBOX_TCP_FORWARDS=8888=searxng:8080
+
+# 沙箱里 pip 用的镜像源，离线环境填内部源。源的域名要加进 SANDBOX_EGRESS_ALLOWLIST，内网地址还要加进 SANDBOX_EGRESS_PRIVATE_CIDRS
+SANDBOX_PIP_INDEX_URL=
+
+# 沙箱里 npm 用的镜像源，放行方法同上
+SANDBOX_NPM_REGISTRY=
+
+# 设为 runsc 用 gVisor 加强隔离，宿主机要先装好 gVisor
+SANDBOX_RUNTIME=
+
+# 镜像仓库前缀，用自建仓库时改
+AGENT_SANDBOX_IMAGE_PREFIX=ghcr.io/runify-dev/
+
+# 网页搜索服务的镜像
+SEARXNG_IMAGE=@SEARXNG@
+OPTIONS
+}
+has_env() { grep -q "^[[:space:]]*$1=" "$ENV_FILE"; }
+# 写成 docker compose 和 shell 都能读的形式
+quote_env() {
+  case "$1" in
+    *[!A-Za-z0-9_./:,@%+=*-]*) printf "'%s'" "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# 把 .env 里还没有的可选配置追加进去：安装时用环境变量传了值的直接生效，其余写成注释
+add_env_options() {
+  local line comment="" name def value title="$1"
+  while IFS= read -r line; do
+    case "$line" in
+      '') comment="" ; continue ;;
+      '#'*) comment="$comment$line"$'\n' ; continue ;;
+    esac
+    name="${line%%=*}"
+    def="${line#*=}"
+    [ "$def" != "@SEARXNG@" ] || def="$SEARXNG_DEFAULT_IMAGE"
+    value="${!name:-}"
+    if has_env "$name"; then
+      [ -z "$value" ] || [ "$value" = "$(sed -n "s/^[[:space:]]*$name=//p" "$ENV_FILE" | tail -1 | tr -d "\"'")" ] \
+        || warn "$name 沿用 $ENV_FILE 里已有的值，这次传的 $value 没有生效，要改请编辑这个文件"
+    elif [ -n "$value" ] || { [ "$name" = AGENT_SANDBOX_IMAGE_PREFIX ] && [ -n "${!name+x}" ]; }; then
+      [ -z "$title" ] || { printf '\n%s\n' "$title"; title=""; }
+      printf '\n%s%s=%s\n' "$comment" "$name" "$(quote_env "$value")"
+    elif ! grep -q "^[#[:space:]]*$name=" "$ENV_FILE"; then
+      [ -z "$title" ] || { printf '\n%s\n' "$title"; title=""; }
+      printf '\n%s#%s=%s\n' "$comment" "$name" "$def"
+    fi
+    comment=""
+  done < <(env_options) >"$ENV_FILE.add"
+  cat "$ENV_FILE.add" >>"$ENV_FILE"
+  rm -f "$ENV_FILE.add"
+}
 if [ -f "$ENV_FILE" ]; then
   log "保留已有配置 $ENV_FILE"
+  umask 077
+  [ -z "$(tail -c 1 "$ENV_FILE")" ] || echo >>"$ENV_FILE"
+  for kv in "SANDBOX_BIND=$GIVEN_BIND" "SANDBOX_PORT=$GIVEN_PORT"; do
+    old="$(sed -n "s/^${kv%%=*}=//p" "$ENV_FILE" | tail -1)"
+    if [ -n "${kv#*=}" ] && [ -n "$old" ] && [ "$old" != "${kv#*=}" ]; then
+      warn "${kv%%=*} 沿用 $ENV_FILE 里的 $old，这次传的 ${kv#*=} 没有生效，要改请编辑这个文件"
+    fi
+  done
   if grep -q '^AGENT_SANDBOX_VERSION=' "$ENV_FILE"; then
     sed -i.bak "s/^AGENT_SANDBOX_VERSION=.*/AGENT_SANDBOX_VERSION=$VERSION/" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
   else
@@ -222,23 +358,38 @@ if [ -f "$ENV_FILE" ]; then
   if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE"; then
     printf '# 网页搜索服务 SearXNG（websearch 命令用），不要时改成空\nCOMPOSE_PROFILES=search\n' >>"$ENV_FILE"
   fi
+  add_env_options "# ---- 升级到 $VERSION 时补上的可选配置，去掉行首的 # 再改值 ----"
 else
   log "生成配置 $ENV_FILE"
   umask 077
   cat >"$ENV_FILE" <<EOF
+# Agent Sandbox 配置。改完要执行才生效：cd $INSTALL_DIR && ${COMPOSE[*]} up -d
+# 升级时这个文件会保留
+
+# 调用 API 的密钥，业务系统用请求头 X-API-Key 传；至少 16 位
 SANDBOX_API_KEY=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-# 加密 secret 环境变量的密钥，丢失后已保存的 secret 无法解密，需要重新填写
+
+# 加密 secret 环境变量的密钥。请另外备份：丢失后已保存的 secret 无法解密，需要重新填写
 SANDBOX_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+
+# 沙箱数据目录（用户的文件都在这里）。改路径前先停服务，并把原目录的内容搬过去
 SANDBOX_DATA_ROOT=$DATA_DIR
+
+# 镜像版本，升级时自动更新
 AGENT_SANDBOX_VERSION=$VERSION
+
+# API 监听地址和端口。127.0.0.1 只允许本机访问；给其他机器用时改成 0.0.0.0 或本机内网 IP，并配好防火墙
 SANDBOX_BIND=$SANDBOX_BIND
 SANDBOX_PORT=$SANDBOX_PORT
-# 白名单代理允许访问的域名，* 表示所有公网
-SANDBOX_EGRESS_ALLOWLIST=pypi.org,files.pythonhosted.org,registry.npmjs.org
+
+# 沙箱允许访问的域名，逗号分隔，* 表示所有公网（内网地址要另外放行，见下面的 SANDBOX_EGRESS_PRIVATE_CIDRS）
+SANDBOX_EGRESS_ALLOWLIST=$(quote_env "${SANDBOX_EGRESS_ALLOWLIST:-pypi.org,files.pythonhosted.org,registry.npmjs.org}")
+
 # 网页搜索服务 SearXNG（websearch 命令用），不要时改成空（服务器完全不能上网时它搜不到结果）
 COMPOSE_PROFILES=search
 SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 EOF
+  add_env_options "# ---- 可选配置：下面都是默认值，要改时去掉行首的 # 再改 ----"
 fi
 chmod 600 "$ENV_FILE"
 
@@ -261,27 +412,58 @@ if [ -z "${AGENT_SANDBOX_SKIP_PULL:-}" ]; then
 fi
 # 搜索服务是可选的：镜像没拉下来（国内访问 Docker Hub 慢、旧版离线包里没有）时这次先不启动它，不影响沙箱服务
 if search_on && ! docker image inspect "$SEARXNG_IMAGE" >/dev/null 2>&1; then
-  printf '\033[1;33mWARN:\033[0m 没有 %s 镜像，网页搜索（websearch）先不启动。可以在 .env 里设 SEARXNG_IMAGE 换成能拉到的镜像地址，或者 docker load 导入后重新执行本脚本\n' "$SEARXNG_IMAGE" >&2
+  printf '\033[1;33mWARN:\033[0m 没有 %s 镜像，网页搜索（websearch）先不启动。可以在 .env 里设 SEARXNG_IMAGE 换成能拉到的镜像地址，或者 docker load 导入后重新执行本脚本。不需要搜索时把 .env 里的 COMPOSE_PROFILES 改成空，否则以后执行 up -d 还会去拉这个镜像\n' "$SEARXNG_IMAGE" >&2
   export COMPOSE_PROFILES=
 fi
 log "启动服务"
 "${COMPOSE[@]}" up -d
 
 # 5. 等待就绪
-URL="http://127.0.0.1:${SANDBOX_PORT:-8090}/healthz"
+# 只监听某个内网 IP 时，127.0.0.1 连不上
+case "${SANDBOX_BIND:-127.0.0.1}" in
+  0.0.0.0 | 127.0.0.1 | localhost | *:*) HOST=127.0.0.1 ;;
+  *) HOST="$SANDBOX_BIND" ;;
+esac
+URL="http://$HOST:${SANDBOX_PORT:-8090}"
 for _ in $(seq 1 60); do
-  if curl -sf "$URL" >/dev/null 2>&1; then
+  if curl -sf --noproxy '*' "$URL/healthz" >/dev/null 2>&1; then
     log "安装完成"
+    case "${SANDBOX_BIND:-127.0.0.1}" in
+      127.0.0.1 | localhost) ACCESS="只有本机能访问。要给其他机器用，把 .env 里的 SANDBOX_BIND 改成 0.0.0.0，并配好防火墙" ;;
+      *) ACCESS="其他机器能访问。这个服务能控制本机的 Docker，请用防火墙只放行业务服务器" ;;
+    esac
+    if [ -n "${COMPOSE_PROFILES:-}" ]; then SEARCH="已启动，服务器要能上网才搜得到结果"; else SEARCH="没有启动"; fi
+    if [ "${SANDBOX_NETWORK:-proxy}" = none ]; then NET="完全断网"; elif [ "${SANDBOX_EGRESS_ALLOWLIST:-}" = "*" ]; then NET="能访问所有公网，内网地址不能访问（除了 .env 里放行的）"; else NET="只能访问 ${SANDBOX_EGRESS_ALLOWLIST:-pypi.org,files.pythonhosted.org,registry.npmjs.org}"; fi
     cat <<EOF
 
+  版本:      ${AGENT_SANDBOX_VERSION}
   API 地址:  http://${SANDBOX_BIND:-127.0.0.1}:${SANDBOX_PORT:-8090}
-  API Key:   见 $ENV_FILE 中的 SANDBOX_API_KEY
-  数据目录:  $DATA_DIR
+             $ACCESS
+  API Key:   sudo grep '^SANDBOX_API_KEY=' $ENV_FILE
+  数据目录:  ${SANDBOX_DATA_ROOT}
+  每个沙箱:  ${SANDBOX_CPUS:-1.0} 核，${SANDBOX_MEMORY_MB:-1024}MB 内存，最多同时 ${SANDBOX_MAX_SESSIONS:-100} 个
+  沙箱网络:  $NET
+  网页搜索:  $SEARCH
+
+  试一下（输出里有 hello 就正常，第一次要等容器启动）:
+    curl -s --noproxy '*' $URL/v1/exec -H 'Content-Type: application/json' \\
+      -H "X-API-Key: \$(sudo sed -n 's/^SANDBOX_API_KEY=//p' $ENV_FILE)" \\
+      -d '{"scope":"test","language":"bash","code":"echo hello"}'
+
+  常改的配置（都在 $ENV_FILE 里，每项有说明）:
+    给其他机器调用    SANDBOX_BIND
+    调大 CPU、内存    SANDBOX_CPUS、SANDBOX_MEMORY_MB
+    放行外网域名      SANDBOX_EGRESS_ALLOWLIST
+    访问内网接口      SANDBOX_EGRESS_PRIVATE_CIDRS（内网域名还要加进 SANDBOX_EGRESS_ALLOWLIST）
+    连接数据库        SANDBOX_TCP_FORWARDS
+    内部 pip、npm 源  SANDBOX_PIP_INDEX_URL、SANDBOX_NPM_REGISTRY
+
+  请备份 $ENV_FILE：里面的 SANDBOX_SECRET_KEY 丢失后，已保存的密钥类变量无法解密
 
   查看日志:  cd $INSTALL_DIR && ${COMPOSE[*]} logs -f
   修改配置:  编辑 $ENV_FILE 后执行 cd $INSTALL_DIR && ${COMPOSE[*]} up -d
   升级:      重新执行安装命令（可加 VERSION=x.y.z）
-  卸载:      cd $INSTALL_DIR && ${COMPOSE[*]} down（数据目录需手动删除）
+  卸载:      cd $INSTALL_DIR && ${COMPOSE[*]} down（数据目录要手动删除）
 
 EOF
     exit 0
