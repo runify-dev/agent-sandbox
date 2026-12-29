@@ -227,13 +227,13 @@ jobs:
           OUT_DIR: dist
         run: offline/build.sh "${{ needs.prepare.outputs.version }}" "${{ matrix.arch }}" "${{ needs.prepare.outputs.source_tag }}"
 
-      # GitHub Release 单个文件上限 2GiB，超过时切成分卷
+      # GitHub Release 单个文件必须小于 2GiB（2048MiB），超过 2040MiB 时切成分卷（合并方法见 README「离线安装」）
       - name: Split if too large
         working-directory: dist
         run: |
           f="agent-sandbox-offline-${{ needs.prepare.outputs.version }}-linux-${{ matrix.arch }}.tar"
           size=$(stat -c %s "$f")
-          if [ "$size" -gt $((1900 * 1024 * 1024)) ]; then
+          if [ "$size" -gt $((2040 * 1024 * 1024)) ]; then
             split -b 1900m -d -a 2 "$f" "$f.part"
             rm "$f"
             echo "切成分卷，合并：cat $f.part* > $f"

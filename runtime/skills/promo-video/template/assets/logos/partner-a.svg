@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <!-- 合作方 Logo 占位：换成用户提供的原图（不要重画、不要改色） -->
+  <rect x="10" y="10" width="180" height="180" rx="44" fill="#1FB57A"/>
+  <text x="100" y="134" text-anchor="middle" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="104" font-weight="700" fill="#fff">A</text>
+</svg>

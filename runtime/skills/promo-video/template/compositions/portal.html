@@ -1,0 +1,145 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: var(--font); color: #fff; }
+    #pt-stage { position: absolute; inset: 0; perspective: 1800px; transform-origin: 960px 540px; }
+    .glass {
+      background: linear-gradient(140deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04));
+      border: 1px solid rgba(255,255,255,0.24);
+      backdrop-filter: blur(16px) saturate(140%);
+      box-shadow: 0 30px 80px rgba(6,0,30,0.55), inset 0 1px 0 rgba(255,255,255,0.35);
+    }
+    .head { position: absolute; left: 140px; top: 110px; }
+    .kicker { font-size: 26px; letter-spacing: 0.32em; color: rgba(185,198,255,0.85); font-weight: 500; }
+    .title {
+      margin-top: 14px; font-size: 74px; font-weight: 600; line-height: 1.15; white-space: nowrap;
+      background: linear-gradient(100deg, #ffffff 20%, #b3c6ff 60%, #c3a6ff 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #pt-t2 { position: absolute; left: 0; top: 40px; }
+    #pt-entry {
+      position: absolute; left: 50%; top: 850px; margin-left: -130px; width: 260px; height: 70px; border-radius: 35px;
+      display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 600;
+    }
+    .shot { position: absolute; border-radius: 22px; overflow: hidden; }
+    .shot { background: linear-gradient(140deg, rgba(40,34,92,0.86), rgba(18,16,48,0.9)); }
+    .shot .bar { height: 44px; display: flex; gap: 10px; align-items: center; padding-left: 20px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .shot .bar i { width: 13px; height: 13px; border-radius: 50%; background: rgba(255,255,255,0.35); }
+    .shot .ph {
+      position: absolute; left: 0; right: 0; top: 44px; bottom: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      background: repeating-linear-gradient(135deg, rgba(255,255,255,0.035) 0 18px, transparent 18px 36px);
+    }
+    .ph-tag { font-size: 28px; letter-spacing: 0.3em; color: rgba(190,200,255,0.75); }
+    .ph-name { font-size: 46px; font-weight: 600; }
+    .ph-hint { font-size: 28px; color: rgba(220,225,255,0.6); }
+    #pt-shot1 { left: 1020px; top: 320px; width: 780px; height: 488px; }
+    #pt-shot2 { left: 750px; top: 650px; width: 420px; height: 263px; }
+    #pt-shot2 .ph-tag { font-size: 20px; } #pt-shot2 .ph-name { font-size: 36px; } #pt-shot2 .ph-hint { font-size: 20px; white-space: nowrap; }
+    svg.lines { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: visible; }
+    svg.lines path { fill: none; stroke-linecap: round; }
+    #pt-hub {
+      position: absolute; left: 1100px; top: 505px; width: 150px; height: 70px; border-radius: 35px;
+      display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; letter-spacing: 0.08em;
+    }
+    .tile {
+      position: absolute; left: 1360px; width: 150px; height: 150px; border-radius: 34px;
+      background: #ffffff; border: 1px solid rgba(255,255,255,0.9);
+      box-shadow: 0 20px 60px rgba(6,0,30,0.6), 0 0 40px rgba(112,64,240,0.45);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .tile img { width: 112px; height: 112px; object-fit: contain; }
+    .tname { position: absolute; left: 1545px; font-size: 38px; font-weight: 600; white-space: nowrap; }
+    #pt-k { position: absolute; left: 50%; top: 880px; margin-left: -330px; width: 660px; height: 92px; border-radius: 46px;
+      display: flex; align-items: center; justify-content: center; gap: 22px; font-size: 36px; font-weight: 600; }
+    #pt-k .key { width: 46px; height: 46px; border-radius: 50%; background: linear-gradient(135deg, #2F6BFF, #8B3DF0); box-shadow: 0 0 24px #7040F0; position: relative; }
+    #pt-k .key::after { content: ""; position: absolute; left: 14px; top: 14px; width: 18px; height: 18px; border-radius: 50%; border: 4px solid #fff; box-sizing: border-box; }
+  </style>
+  <div id="root" data-composition-id="portal" data-width="1920" data-height="1080">
+    <div id="pt-stage">
+      <svg class="lines" viewBox="0 0 1920 1080">
+        <defs>
+          <linearGradient id="pt-g" gradientUnits="userSpaceOnUse" x1="300" x2="1700" y1="0" y2="0">
+            <stop offset="0" stop-color="#2F6BFF" /><stop offset="0.5" stop-color="#7040F0" /><stop offset="1" stop-color="#8B3DF0" />
+          </linearGradient>
+          <filter id="pt-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">
+            <feGaussianBlur stdDeviation="7" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <g filter="url(#pt-glow)" id="pt-bands">
+          <path id="pt-a" d="M 600 500 C 760 400, 900 640, 1100 540" stroke="url(#pt-g)" stroke-width="7" />
+          <path id="pt-b" d="M 600 536 C 760 640, 900 400, 1100 540" stroke="url(#pt-g)" stroke-width="7" />
+          <path id="pt-pa" d="M 600 500 C 760 400, 900 640, 1100 540" stroke="#ffffff" stroke-width="7" stroke-dasharray="30 700" />
+          <path id="pt-pb" d="M 600 536 C 760 640, 900 400, 1100 540" stroke="#ffffff" stroke-width="7" stroke-dasharray="30 700" />
+          <path id="pt-l1" d="M 1250 540 C 1300 540, 1300 315, 1360 315" stroke="url(#pt-g)" stroke-width="5" />
+          <path id="pt-l2" d="M 1250 540 L 1360 540" stroke="url(#pt-g)" stroke-width="5" />
+          <path id="pt-l3" d="M 1250 540 C 1300 540, 1300 765, 1360 765" stroke="url(#pt-g)" stroke-width="5" />
+        </g>
+      </svg>
+
+      <div class="head" id="pt-head">
+        <div class="kicker">03 · 统一门户 × 开放生态</div>
+        <div style="position: relative; height: 100px; width: 1000px">
+          <div class="title" id="pt-t1">统一应用门户</div>
+          <div class="title" id="pt-t2" style="top: 0">MCP 集成，一键接入</div>
+        </div>
+      </div>
+      <div class="glass" id="pt-entry">统一入口</div>
+
+      <div class="shot glass" id="pt-shot1">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">门户首页</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+
+      <div class="glass" id="pt-hub">MCP</div>
+      <div class="tile" id="pt-w1" style="top: 240px"><img src="assets/logos/partner-a.svg" alt="应用 A" /></div>
+      <div class="tile" id="pt-w2" style="top: 465px"><img src="assets/logos/partner-b.svg" alt="应用 B" /></div>
+      <div class="tile" id="pt-w3" style="top: 690px"><img src="assets/logos/partner-c.svg" alt="应用 C" /></div>
+      <div class="tname" id="pt-n1" style="top: 290px">应用 A</div>
+      <div class="tname" id="pt-n2" style="top: 515px">应用 B</div>
+      <div class="tname" id="pt-n3" style="top: 740px">应用 C</div>
+
+      <div class="shot glass" id="pt-shot2">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">接入配置</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+
+      <div class="glass" id="pt-k"><span class="key"></span>一套 API Key，统一接入</div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // 门户展开（背景着色器 26.2–27.6）
+    tl.fromTo("#pt-head", { opacity: 0, x: -40, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 0.55);
+    tl.fromTo("#pt-entry", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 1.0);
+    tl.to("#pt-entry", { opacity: 0, duration: 0.3 }, 2.8);
+    // 门户界面从光环中飞出（光环 27.6–28.6 左移）
+    tl.fromTo("#pt-shot1", { opacity: 0, scale: 0.15, x: -40, y: 0, rotationY: 0 },
+      { opacity: 1, scale: 1, x: 0, y: 0, rotationY: -14, duration: 1.1, ease: "expo.out" }, 1.85);
+    tl.to("#pt-shot1", { rotationY: -7, duration: 1.15, ease: "none" }, 2.95);
+    tl.to("#pt-shot1", { opacity: 0, rotationY: 45, x: 260, duration: 0.45, ease: "power2.in" }, 4.1);
+
+    // MCP 光带
+    tl.to("#pt-t1", { opacity: 0, y: -20, duration: 0.35 }, 4.1);
+    tl.fromTo("#pt-t2", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 4.35);
+    ["#pt-a", "#pt-b"].forEach((p, i) => tl.fromTo(p, { strokeDasharray: 700, strokeDashoffset: 700 }, { strokeDashoffset: 0, duration: 0.6, ease: "power2.out" }, 4.4 + i * 0.12));
+    tl.fromTo("#pt-hub", { opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(2)" }, 4.85);
+    ["#pt-l1", "#pt-l2", "#pt-l3"].forEach((p, i) => tl.fromTo(p, { strokeDasharray: 340, strokeDashoffset: 340 }, { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, 5.0 + i * 0.15));
+    ["#pt-w1", "#pt-w2", "#pt-w3"].forEach((s, i) => tl.fromTo(s, { opacity: 0, scale: 0.5, rotationY: -40 }, { opacity: 1, scale: 1, rotationY: 0, duration: 0.55, ease: "back.out(1.7)" }, 5.2 + i * 0.2));
+    ["#pt-n1", "#pt-n2", "#pt-n3"].forEach((s, i) => tl.fromTo(s, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 5.35 + i * 0.2));
+    ["#pt-pa", "#pt-pb"].forEach((p, i) => tl.fromTo(p, { strokeDashoffset: 0, opacity: 0 }, { strokeDashoffset: -3650, opacity: 1, duration: 5.2, ease: "none" }, 5.0 + i * 0.3));
+
+    // MCP 配置界面
+        tl.fromTo("#pt-shot2", { opacity: 0, z: -400, rotationX: 18, y: 60 }, { opacity: 1, z: 0, rotationX: 6, y: 0, duration: 0.9, ease: "expo.out" }, 6.0);
+    tl.to("#pt-shot2", { rotationX: 2, duration: 1.2, ease: "none" }, 6.9);
+    tl.to("#pt-shot2", { opacity: 0, z: -300, y: -40, duration: 0.45, ease: "power2.in" }, 7.8);
+    
+    // 一套 API Key
+    tl.fromTo("#pt-k", { opacity: 0, y: 30, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.6)" }, 8.0);
+    tl.fromTo(["#pt-w1", "#pt-w2", "#pt-w3"], { boxShadow: "0 20px 60px rgba(6,0,30,0.6), 0 0 40px rgba(112,64,240,0.45)" },
+      { boxShadow: "0 20px 60px rgba(6,0,30,0.6), 0 0 90px rgba(140,110,255,1)", duration: 0.3, stagger: 0.12 }, 8.4);
+
+    // 汇聚：所有元素收向中心（背景 35.0–36.0 汇聚 + 36.0 闪白）
+    tl.to("#pt-stage", { scale: 0.2, opacity: 0, filter: "blur(10px)", duration: 1.0, ease: "power3.in" }, 9.2);
+    window.__timelines["portal"] = tl;
+  </script>
+</template>

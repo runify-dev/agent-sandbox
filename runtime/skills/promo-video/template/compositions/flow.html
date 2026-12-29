@@ -1,0 +1,224 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: var(--font); color: #fff; }
+    #fl-stage { position: absolute; inset: 0; perspective: 1800px; }
+    .glass {
+      background: linear-gradient(140deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04));
+      border: 1px solid rgba(255,255,255,0.24);
+      backdrop-filter: blur(16px) saturate(140%);
+      box-shadow: 0 30px 80px rgba(6,0,30,0.55), inset 0 1px 0 rgba(255,255,255,0.35);
+    }
+    .head { position: absolute; left: 140px; top: 110px; }
+    .kicker { font-size: 26px; letter-spacing: 0.32em; color: rgba(185,198,255,0.85); font-weight: 500; }
+    .title {
+      margin-top: 14px; font-size: 74px; font-weight: 600; line-height: 1.15;
+      background: linear-gradient(100deg, #ffffff 20%, #b3c6ff 60%, #c3a6ff 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #fl-prompt {
+      position: absolute; left: 140px; top: 470px; width: 900px; height: 112px; border-radius: 56px;
+      display: flex; align-items: center; padding: 0 18px 0 40px; gap: 22px;
+    }
+    #fl-spark { width: 34px; height: 34px; border-radius: 50%; background: conic-gradient(from 0deg, #2F6BFF, #7040F0, #8B3DF0, #2F6BFF); box-shadow: 0 0 22px #7040F0; flex: none; }
+    #fl-text { flex: 1; font-size: 34px; white-space: nowrap; color: rgba(240,243,255,0.95); }
+    #fl-text span { opacity: 0; }
+    #fl-caret { display: inline-block; width: 3px; height: 38px; background: #a9c1ff; vertical-align: middle; margin-left: 4px; }
+    #fl-go {
+      flex: none; height: 76px; padding: 0 38px; border-radius: 38px; display: flex; align-items: center;
+      font-size: 30px; font-weight: 600; background: linear-gradient(100deg, #2F6BFF, #7040F0 55%, #8B3DF0);
+      box-shadow: 0 10px 30px rgba(80, 60, 240, 0.55);
+    }
+    .shot { position: absolute; border-radius: 22px; overflow: hidden; }
+    .shot { background: linear-gradient(140deg, rgba(40,34,92,0.86), rgba(18,16,48,0.9)); }
+    .shot .bar { height: 44px; display: flex; gap: 10px; align-items: center; padding-left: 20px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .shot .bar i { width: 13px; height: 13px; border-radius: 50%; background: rgba(255,255,255,0.35); }
+    .shot .ph {
+      position: absolute; left: 0; right: 0; top: 44px; bottom: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      background: repeating-linear-gradient(135deg, rgba(255,255,255,0.035) 0 18px, transparent 18px 36px);
+    }
+    .ph-tag { font-size: 28px; letter-spacing: 0.3em; color: rgba(190,200,255,0.75); }
+    .ph-name { font-size: 44px; font-weight: 600; }
+    .ph-hint { font-size: 28px; color: rgba(220,225,255,0.6); }
+    #fl-shot1 { left: 1150px; top: 300px; width: 680px; height: 425px; }
+    #fl-shot2 { left: 1230px; top: 415px; width: 560px; height: 350px; }
+    #fl-graph { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 950px 640px; }
+    svg.lines { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: visible; }
+    svg.lines path { fill: none; stroke-linecap: round; }
+    .npos { position: absolute; width: 280px; height: 130px; }
+    .node {
+      width: 100%; height: 100%; border-radius: 24px; display: flex; align-items: center; gap: 18px; padding: 0 26px;
+    }
+    .node .ic { width: 52px; height: 52px; border-radius: 14px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; }
+    .node .nm { font-size: 32px; font-weight: 600; white-space: nowrap; }
+    .ic.s { background: linear-gradient(135deg, #34c38f, #1f8f6a); }
+    .ic.k { background: linear-gradient(135deg, #2F6BFF, #4a8bff); }
+    .ic.l { background: linear-gradient(135deg, #7040F0, #8B3DF0); }
+    .ic.r { background: linear-gradient(135deg, #ff9a4d, #f0663d); }
+    #fl-opt {
+      position: absolute; left: 50%; top: 430px; margin-left: -120px; width: 240px; height: 64px; border-radius: 32px;
+      display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 600; color: #dfe6ff;
+    }
+    #fl-scan {
+      position: absolute; left: 180px; top: 520px; width: 6px; height: 240px; border-radius: 3px;
+      background: linear-gradient(180deg, transparent, #9fb7ff, #c3a6ff, transparent);
+      box-shadow: 0 0 30px 8px rgba(130, 120, 255, 0.55);
+    }
+    #fl-fmt-label { position: absolute; left: 1300px; top: 380px; font-size: 34px; font-weight: 600; color: #e6ebff; }
+    .fmt { position: absolute; width: 200px; height: 84px; border-radius: 20px; display: flex; align-items: center; gap: 16px; padding: 0 24px; font-size: 30px; font-weight: 500; }
+    .fmt svg { width: 34px; height: 34px; flex: none; }
+    #fl-out { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: visible; }
+  </style>
+  <div id="root" data-composition-id="flow" data-width="1920" data-height="1080">
+    <div id="fl-stage">
+      <div class="head" id="fl-head">
+        <div class="kicker">02 · <span style="letter-spacing: 0.06em; margin-right: 0.3em">AI</span>编排</div>
+        <div class="title">一句话，生成工作流</div>
+      </div>
+
+      <div class="shot glass" id="fl-shot1">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">工作流编辑器</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+
+      <div id="fl-graph">
+        <svg class="lines" viewBox="0 0 1920 1080">
+          <defs>
+            <linearGradient id="fl-g" gradientUnits="userSpaceOnUse" x1="300" x2="1700" y1="0" y2="0">
+              <stop offset="0" stop-color="#2F6BFF" /><stop offset="0.5" stop-color="#7040F0" /><stop offset="1" stop-color="#8B3DF0" />
+            </linearGradient>
+            <filter id="fl-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">
+              <feGaussianBlur stdDeviation="5" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+          </defs>
+          <g filter="url(#fl-glow)">
+            <path id="fl-e1" stroke="url(#fl-g)" stroke-width="5" />
+            <path id="fl-e2" stroke="url(#fl-g)" stroke-width="5" />
+            <path id="fl-e3" stroke="url(#fl-g)" stroke-width="5" />
+            <path id="fl-q1" stroke="#ffffff" stroke-width="5" stroke-dasharray="22 500" />
+            <path id="fl-q2" stroke="#ffffff" stroke-width="5" stroke-dasharray="22 500" />
+            <path id="fl-q3" stroke="#ffffff" stroke-width="5" stroke-dasharray="22 500" />
+          </g>
+        </svg>
+        <div class="npos" id="fl-p1"><div class="node glass" id="fl-n1"><div data-layout-ignore class="ic s">▶</div><div class="nm">开始</div></div></div>
+        <div class="npos" id="fl-p2"><div class="node glass" id="fl-n2"><div data-layout-ignore class="ic k">K</div><div class="nm">知识检索</div></div></div>
+        <div class="npos" id="fl-p3"><div class="node glass" id="fl-n3"><div data-layout-ignore class="ic l">AI</div><div class="nm">大模型</div></div></div>
+        <div class="npos" id="fl-p4"><div class="node glass" id="fl-n4"><div data-layout-ignore class="ic r">↩</div><div class="nm">回复</div></div></div>
+        <div id="fl-scan"></div>
+      </div>
+
+      <div class="glass" id="fl-opt">自动优化</div>
+
+      <div id="fl-prompt" class="glass">
+        <div id="fl-spark"></div>
+        <div id="fl-text">搭一个客服问答助手，回答附带配图<b id="fl-caret"></b></div>
+        <div id="fl-go">生成</div>
+      </div>
+
+      <div class="shot glass" id="fl-shot2">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="ph"><div class="ph-tag">产品截图占位</div><div class="ph-name">模型节点配置</div><div class="ph-hint">替换为官方产品截图（16:10）</div></div>
+      </div>
+
+      <svg id="fl-out" viewBox="0 0 1920 1080">
+        <defs>
+          <linearGradient id="fl-g2" gradientUnits="userSpaceOnUse" x1="1175" x2="1290" y1="0" y2="0"><stop offset="0" stop-color="#ff9a4d" /><stop offset="1" stop-color="#8B3DF0" /></linearGradient>
+          <filter id="fl-glow2" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">
+            <feGaussianBlur stdDeviation="5" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <path id="fl-o1" d="M 1115 640 C 1200 640, 1225 592, 1290 592" fill="none" stroke="url(#fl-g2)" stroke-width="5" stroke-linecap="round" filter="url(#fl-glow2)" />
+      </svg>
+      <div id="fl-fmt-label">回复 · 多格式输出</div>
+      <div class="fmt glass" id="fl-f1"><svg viewBox="0 0 34 34"><rect x="2" y="2" width="30" height="30" rx="8" fill="#2F6BFF"/><path d="M10 11h14M17 11v14" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>文本</div>
+      <div class="fmt glass" id="fl-f2"><svg viewBox="0 0 34 34"><rect x="2" y="2" width="30" height="30" rx="8" fill="#4f5bf5"/><path d="M8 13h18M8 20h18M14 8v18M21 8v18" stroke="#fff" stroke-width="2.2"/></svg>表格</div>
+      <div class="fmt glass" id="fl-f3"><svg viewBox="0 0 34 34"><rect x="2" y="2" width="30" height="30" rx="8" fill="#7040F0"/><circle cx="12" cy="12" r="3" fill="#fff"/><path d="M7 26l8-9 5 5 3-3 5 7z" fill="#fff"/></svg>图片</div>
+      <div class="fmt glass" id="fl-f4"><svg viewBox="0 0 34 34"><rect x="2" y="2" width="30" height="30" rx="8" fill="#8B3DF0"/><path d="M11 8h8l5 5v13H11z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M19 8v5h5" fill="none" stroke="#fff" stroke-width="2.4"/></svg>文件</div>
+    </div>
+  </div>
+  <script>
+    // 打字效果：把提示词拆成逐字 span（只在搭建时做一次）
+    const textEl = document.getElementById("fl-text");
+    const caret = document.getElementById("fl-caret");
+    const raw = textEl.firstChild.nodeValue;
+    textEl.firstChild.remove();
+    const chars = Array.from(raw).map((ch) => {
+      const s = document.createElement("span");
+      s.textContent = ch;
+      textEl.insertBefore(s, caret);
+      return s;
+    });
+
+    // 节点布局：初始错落（jitter），自动优化后对齐
+    const X = [380, 760, 1140, 1520], Y = 640, W = 280, H = 130;
+    const JY = [46, -58, 38, -42], JX = [-30, 24, -18, 30];
+    const pos = ["#fl-p1", "#fl-p2", "#fl-p3", "#fl-p4"].map((s) => document.querySelector(s));
+    const edges = ["#fl-e1", "#fl-e2", "#fl-e3"].map((s) => document.querySelector(s));
+    const packs = ["#fl-q1", "#fl-q2", "#fl-q3"].map((s) => document.querySelector(s));
+    pos.forEach((el, i) => { el.style.left = X[i] - W / 2 + "px"; el.style.top = Y - H / 2 + "px"; });
+    const layout = { k: 0 };
+    function applyLayout() {
+      const k = layout.k;
+      const px = X.map((x, i) => x + JX[i] * (1 - k));
+      const py = JY.map((j) => Y + j * (1 - k));
+      pos.forEach((el, i) => gsap.set(el, { x: px[i] - X[i], y: py[i] - Y }));
+      edges.forEach((e, i) => {
+        const x1 = px[i] + W / 2, y1 = py[i], x2 = px[i + 1] - W / 2, y2 = py[i + 1];
+        const d = `M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2 - 60} ${y2}, ${x2} ${y2}`;
+        e.setAttribute("d", d);
+        packs[i].setAttribute("d", d);
+      });
+    }
+    applyLayout();
+
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#fl-head", { opacity: 0, x: -40, filter: "blur(10px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.7, ease: "expo.out" }, 0.5);
+    tl.fromTo("#fl-prompt", { opacity: 0, y: 40, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: "expo.out" }, 0.7);
+    tl.fromTo("#fl-shot1", { opacity: 0, rotationY: -40, x: 200, z: -200 }, { opacity: 1, rotationY: -14, x: 0, z: 0, duration: 1.0, ease: "expo.out" }, 1.0);
+    tl.to("#fl-shot1", { rotationY: -10, duration: 0.85, ease: "none" }, 2.0);
+    tl.fromTo(chars, { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.085 }, 1.05);
+    tl.fromTo(caret, { opacity: 1 }, { opacity: 0, duration: 0.2 }, 2.8);
+    // 点击生成
+    tl.fromTo("#fl-go", { scale: 1, boxShadow: "0 10px 30px rgba(80,60,240,0.55)" }, { scale: 0.92, boxShadow: "0 0 60px rgba(140,120,255,1)", duration: 0.12, yoyo: true, repeat: 1, ease: "power2.out" }, 2.75);
+    tl.to("#fl-shot1", { opacity: 0, rotationY: 40, x: 260, duration: 0.5, ease: "power2.in" }, 2.85);
+    tl.to("#fl-prompt", { x: 370, y: -210, scale: 0.8, duration: 0.6, ease: "power3.inOut" }, 2.9);
+
+    // 节点弹出并连线
+    const nodes = ["#fl-n1", "#fl-n2", "#fl-n3", "#fl-n4"];
+    nodes.forEach((n, i) => tl.fromTo(n, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(2.2)" }, 3.1 + i * 0.5));
+    edges.forEach((e, i) => tl.fromTo(e, { strokeDasharray: 600, strokeDashoffset: 600 }, { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, 3.4 + i * 0.5));
+    packs.forEach((p, i) => tl.fromTo(p, { strokeDashoffset: 0, opacity: 0 }, { strokeDashoffset: -2088, opacity: 0.9, duration: 8.0, ease: "none" }, 3.8 + i * 0.5));
+
+    // 自动优化：扫描 + 对齐
+    tl.fromTo("#fl-opt", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 5.9);
+    tl.fromTo("#fl-scan", { opacity: 0, x: 0 }, { opacity: 1, x: 1380, duration: 1.1, ease: "power1.inOut" }, 5.4);
+    tl.to("#fl-scan", { opacity: 0, duration: 0.25 }, 6.5);
+    tl.fromTo(layout, { k: 0 }, { k: 1, duration: 1.1, ease: "power3.inOut", onUpdate: applyLayout }, 5.7);
+    tl.to("#fl-opt", { opacity: 0, duration: 0.3 }, 7.05);
+
+    // LLM 节点
+    tl.to("#fl-prompt", { opacity: 0, duration: 0.4 }, 7.0);
+    tl.to("#fl-graph", { scale: 0.72, x: -360, duration: 0.8, ease: "power3.inOut" }, 7.0);
+    tl.fromTo("#fl-n3", { borderColor: "rgba(255,255,255,0.24)", boxShadow: "0 30px 80px rgba(6,0,30,0.55)" },
+      { borderColor: "rgba(190,170,255,1)", boxShadow: "0 0 60px rgba(139,61,240,0.9)", duration: 0.4 }, 7.3);
+    tl.fromTo("#fl-shot2", { opacity: 0, rotationY: -45, x: 220, z: -200 }, { opacity: 1, rotationY: -14, x: 0, z: 0, duration: 0.9, ease: "expo.out" }, 7.5);
+    tl.to("#fl-shot2", { rotationY: -9, duration: 1.0, ease: "none" }, 8.4);
+    tl.to("#fl-shot2", { opacity: 0, rotationY: 40, x: 240, duration: 0.45, ease: "power2.in" }, 9.4);
+    tl.to("#fl-n3", { borderColor: "rgba(255,255,255,0.24)", boxShadow: "0 30px 80px rgba(6,0,30,0.55)", duration: 0.4 }, 9.4);
+
+    // 指定回复：多格式输出
+    tl.fromTo("#fl-n4", { borderColor: "rgba(255,255,255,0.24)", boxShadow: "0 30px 80px rgba(6,0,30,0.55)" },
+      { borderColor: "rgba(255,180,120,1)", boxShadow: "0 0 60px rgba(255,140,80,0.8)", duration: 0.4 }, 9.6);
+    tl.fromTo("#fl-o1", { strokeDasharray: 240, strokeDashoffset: 240 }, { strokeDashoffset: 0, duration: 0.4, ease: "power2.out" }, 9.65);
+    tl.fromTo("#fl-fmt-label", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.5, ease: "power3.out" }, 9.7);
+    const F = [["#fl-f1", 1300, 450], ["#fl-f2", 1530, 450], ["#fl-f3", 1300, 560], ["#fl-f4", 1530, 560]];
+    F.forEach(([s, x, y], i) => {
+      gsap.set(s, { left: x, top: y });
+      tl.fromTo(s, { opacity: 0, x: 1070 - x - 100, y: 640 - y - 42, scale: 0.3 }, { opacity: 1, x: 0, y: 0, scale: 1, duration: 0.6, ease: "expo.out" }, 9.9 + [2, 0, 3, 1][i] * 0.18);
+    });
+
+    // 光流转场
+    tl.to("#fl-stage", { scale: 1.3, opacity: 0, filter: "blur(18px)", duration: 0.5, ease: "power2.in" }, 11.75);
+    window.__timelines["flow"] = tl;
+  </script>
+</template>
