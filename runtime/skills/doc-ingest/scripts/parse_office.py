@@ -532,6 +532,7 @@ def pptx(src, d, slides):
                     try:
                         part = slide.part.related_part(blip.get(R + "embed"))
                         got.append(pics.block(part.blob, str(part.partname).rsplit(".", 1)[-1], n))
+                        got[-1]["scale"] = round(w / width, 3)  # 占页面宽度的比例，导出 Word 时按它定大小
                         logos.append((x / width, y / height, (x + w) / width, (y + h) / height, part.blob))
                     except (KeyError, AttributeError, TypeError):
                         pass

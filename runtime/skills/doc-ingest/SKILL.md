@@ -1,6 +1,6 @@
 ---
 name: doc-ingest
-description: "文档入库、知识库分段：把 PDF、扫描件、图片、Word（docx）、PPT（pptx）、Excel（xlsx）提取成 Markdown，再切成知识库分段（chunks.jsonl）。用户说导入知识库、文档切片、文档分段、文档拆分、提取文档内容、扫描件转文字、图片文字识别、OCR、PDF 转 Markdown、论文解析、合同或制度入库、检查分段完整不完整时用。脚本处理正文，只看目录和抽样，不用通读全文，省 token。Document ingestion for RAG: OCR, PDF to Markdown, chunking, completeness check."
+description: "提取文档内容（可直接导出 Word）、文档入库、知识库分段：把 PDF、扫描件、图片、Word（docx）、PPT（pptx）、Excel（xlsx）提取成 Markdown，再切成知识库分段（chunks.jsonl）。用户说导入知识库、文档切片、文档分段、文档拆分、提取文档内容、扫描件转文字、图片文字识别、OCR、PDF 转 Markdown、论文解析、合同或制度入库、检查分段完整不完整时用。脚本处理正文，只看目录和抽样，不用通读全文，省 token。只要提取成 Word 时一条命令做完：doc-ingest docx 文件 -o output/名字.docx。Document ingestion for RAG: OCR, PDF to Markdown, chunking, completeness check."
 related: pdf, docx, xlsx
 ---
 <!--
@@ -9,9 +9,25 @@ agent-sandbox 自己写的技能。提取全部在沙箱里完成：Office 和�
 
 # doc-ingest：文档提取和知识库分段
 
+## 先看用户要什么
+
+| 用户要 | 怎么做 |
+|---|---|
+| 提取文档、转成 Word（没说入库、分段） | **只运行一条命令**：`doc-ingest docx "uploads/原文件.pptx" -o "output/名字.docx"`，然后上传。不用 `outline`、`split`、`show` |
+| 提取成 Markdown 或纯文字 | `doc-ingest extract 文件`，把 `content.md` 复制到 `output/` 上传 |
+| 入库、分段、切片 | 按下面的「流程」 |
+
+`docx` 自己会提取、排版（标题、表格、图片）、核对文字有没有漏，打印「完成」就可以交付：
+
+- **不要自己写脚本**生成 Word，也不要再用 python-docx、python-pptx 去读原文件或检查结果
+- 打印的「注意」（哪些页是图片、流程图）和没放进去的隐藏页，**原样告诉用户就行**，不是要你去修的错误。文字是从图里认出来的，不代表图丢了，原图在 Word 里
+- **不要改动或“修复”用户的原文件**，也不要多交付用户没要的文件
+- 退出码 3 表示没处理完，原样再运行一次
+- 用户提出要隐藏页时再加 `--include-hidden`
+
 **不要通读全文，也不要自己写出分段正文。** 你只看目录、统计和几段抽样，决定参数；提取、切分、检查都由脚本做。自己抄写会漏字、改字，还费 token。
 
-## 流程
+## 流程（入库、分段）
 
 ```bash
 doc-ingest extract 报销制度.pdf            # 1. 提取，结果在 报销制度.pdf.ingest/

@@ -353,6 +353,45 @@ def test_logo_title():
     assert re.findall(r"^#+ (.*)", c, re.M) == ["星河银行 客户背景", "年度数据总览"], c
 
 
+def test_docx():
+    """一条命令得到 Word：标题、表格、列表、图片都在，隐藏页默认不放，文字缺了会报错"""
+    import export_docx
+    from docx import Document
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Pt
+    Image.new("RGB", (900, 500), "navy").save("big.png")
+    Image.new("RGB", (400, 400), "red").save("icon.png")
+    deck = Presentation()
+    W, H = deck.slide_width, deck.slide_height
+    for k, title in enumerate(("季度汇报", "销售数据", "内部备用页")):
+        s = deck.slides.add_slide(deck.slide_layouts[6])
+        for y, t, z in ((0.05, title, 32), (0.2, f"第{k}页的正文|有竖线\x0b和软换行", 16)):
+            box = s.shapes.add_textbox(int(W * 0.1), int(H * y), int(W * 0.7), int(H * 0.1))
+            box.text_frame.text = t
+            box.text_frame.paragraphs[0].runs[0].font.size = Pt(z)
+        s.shapes.add_picture("icon.png", int(W * 0.9), int(H * 0.05), int(W * 0.05))
+        if k == 1:
+            s.shapes.add_picture("big.png", int(W * 0.1), int(H * 0.6), int(W * 0.5))
+            t = s.shapes.add_table(2, 2, int(W * 0.1), int(H * 0.35), int(W * 0.5), int(H * 0.15)).table
+            for i, v in enumerate(("地区", "金额", "华东|沪", "1,234.50")):
+                t.cell(i // 2, i % 2).text = v
+        if k == 2:
+            s._element.set("show", "0")
+    deck.save("word.pptx")
+    out = run("docx", "word.pptx")
+    assert "文字核对：通过" in out and "隐藏页没有放进去：第 3 页" in out and "outline" not in out and "只放一次，省掉 1 张" in out, out
+    doc = Document("output/word.docx")
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "销售数据" in text and "内部备用页" not in text and "第1页的正文|有竖线" in text, text
+    assert [c.text for r in doc.tables[0].rows for c in r.cells] == ["地区", "金额", "华东|沪", "1,234.50"]
+    sizes = sorted(round(x.width.cm, 1) for x in doc.inline_shapes)
+    assert len(sizes) == 2 and sizes[0] < 1.5 and 8 < sizes[1] <= 16, sizes
+    assert "没有放进去" not in run("docx", "word.pptx.ingest", "-o", "all.docx", "--include-hidden")
+    assert "内部备用页" in "".join(p.text for p in Document("all.docx").paragraphs)
+    assert export_docx.verify("all.docx", ["销售数据", "没有这句话"]) == ["没有这句话"]
+
+
 def test_picture_order():
     """PPT 并排的几块各自读完再读下一块"""
     items = [(0.1, 0.1, 0.9, 0.2, "题"), (0.1, 0.3, 0.4, 0.4, "左1"), (0.6, 0.3, 0.9, 0.4, "右1"), (0.1, 0.45, 0.4, 0.8, "左2"), (0.6, 0.5, 0.9, 0.8, "右2")]
@@ -473,6 +512,7 @@ def main():
     test_slides()
     test_picture_order()
     test_logo_title()
+    test_docx()
     test_office()
     test_pdf()
     test_scan()

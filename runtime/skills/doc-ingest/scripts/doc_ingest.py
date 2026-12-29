@@ -11,6 +11,7 @@
   check    完整性检查，写回 info.json 的 status
   show     看指定的几段
   merge / cut  手工调整分段边界
+  docx     直接得到 Word：提取（已提取过就沿用）、排版、核对文字，一条命令做完，不需要分段（export_docx.py）
 
 分段记录的是在 content.md 里的起止位置，check 据此逐字核对：分段 + 明确排除的部分 = 全文。
 """
@@ -30,7 +31,7 @@ import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "2.1"
+VERSION = "2.2"
 SLIDE_EXT = {".ppt", ".pptx", ".odp"}
 TEXT_EXT = {".md", ".markdown", ".txt"}
 CSV_EXT = {".csv", ".tsv"}
@@ -273,6 +274,8 @@ def render(b):
         elif not body:  # 没认出结构的表格，至少留下图片
             body = [f"![](images/{Path(p).name})" for p in out["images"]]
         out["type"] = "table" if t == "table" else "image"
+        if b.get("scale"):
+            out["scale"] = b["scale"]
         # 图的说明放在图后面，和原文一致；表的标题在表前面
         parts = [" ".join(cap)] + body if t == "table" else body + [" ".join(cap)]
         out["text"] = "\n\n".join(x for x in parts + [" ".join(foot)] if x)
@@ -723,7 +726,7 @@ def cmd_extract(a):
         info = load_info(d)
         if info["file"]["sha256"] == sha and info["extract"]["options"] == opts and info["extract"].get("version") == VERSION:
             print("文件没有变化，沿用上次的提取结果（要重新提取加 --force）")
-            return summary(d, info)
+            return summary(d, info, a.cmd)
         if info["file"]["sha256"] != sha and not a.out and info["file"]["name"] != src.name:
             die(f"{d} 是另一个文件的结果，用 -o 指定别的目录")
     d.mkdir(parents=True, exist_ok=True)
@@ -787,7 +790,7 @@ def cmd_extract(a):
         "split": None, "result": None, "status": "extracted", "kb_document_id": None,
     }
     save_info(d, info)
-    summary(d, info)
+    summary(d, info, a.cmd)
 
 
 def picture_pages(content, blocks):
@@ -803,7 +806,7 @@ def picture_pages(content, blocks):
     return [p for p in sorted(pics) if n[p] < 20]
 
 
-def summary(d, info):
+def summary(d, info, cmd="extract"):
     f, e = info["file"], info["extract"]
     kinds = collections.Counter(b["type"] for b in read_jsonl(d / "blocks.jsonl"))
     names = {"heading": "标题", "text": "段落", "table": "表格", "image": "图片", "list": "列表",
@@ -817,10 +820,11 @@ def summary(d, info):
     if sum(e["removed"].values()) > shots:
         print(f"去掉了页眉页脚等 {sum(e['removed'].values()) - shots} 处（留底在 removed.jsonl）")
     if shots:
-        print(f"{shots} 张软件截图里的字没有入库（所在的页有正文，截图多是按钮和演示数据）；要入库加 --image-text all --force")
+        print(f"{shots} 张软件截图里的字没有提取（所在的页有正文，截图多是按钮和演示数据）；用户要搜这些字时加 --image-text all --force")
     for w in extract_warnings(info):
-        print("注意：" + w)
-    print(f"下一步：doc-ingest outline {d}")
+        print("注意：" + (w.replace("；要看图补一段说明", "") if cmd == "docx" else w))
+    if cmd == "extract":
+        print(f"下一步：入库用 doc-ingest outline {d}；用户要 Word 用 doc-ingest docx {d}")
 
 
 def extract_warnings(info):
@@ -1469,18 +1473,65 @@ def cmd_show(a):
         print(t + "\n")
 
 
+def cmd_docx(a):
+    src = Path(a.file)
+    if src.is_dir():
+        d = src
+    else:
+        d = Path(a.out_dir) if a.out_dir else src.with_name(src.name + ".ingest")
+        a.out = a.out_dir
+        cmd_extract(a)
+    import export_docx
+    info, content = load_info(d), load_content(d)
+    blocks = read_jsonl(d / "blocks.jsonl")
+    if a.include_hidden:
+        for b in blocks:
+            if b.get("skip") == "隐藏页":
+                b.pop("skip")
+    out = Path(a.output) if a.output else Path("output") / (Path(info["file"]["name"]).stem + ".docx")
+    if out.suffix.lower() != ".docx":
+        die("-o 要写成 .docx 文件")
+    if not src.is_dir() and out.resolve() == src.resolve():
+        die("输出会覆盖原文件，用 -o 指定别的名字")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    r = export_docx.build(d, content, blocks, heading_levels(content, blocks), out)
+    print(f"\nWord：{out}（{out.stat().st_size / 1048576:.1f}MB，图片 {r['images']} 张）")
+    for why, how in (("隐藏页", "放映时不显示，用户要的话加 --include-hidden"), ("重复页", "和前面的页内容相同")):
+        nums = sorted({b["page"][0] for b in blocks if b.get("skip") == why})
+        if nums:
+            print(f"{why}没有放进去：第 {compact(nums, 40)} 页（{how}）")
+    if r["repeated"]:
+        print(f"重复的图标、logo 只放一次，省掉 {r['repeated']} 张")
+    if r["failed"]:
+        print(f"{len(r['failed'])} 张图片放不进 Word（格式不支持）：{'、'.join(r['failed'][:5])}")
+    if r["lost"]:
+        die(f"Word 里少了 {len(r['lost'])} 处文字，如：{'、'.join(r['lost'][:3])}")
+    print("文字核对：通过，提取出的文字都在 Word 里\n完成。直接上传这个文件，把上面的「注意」和没放进去的页告诉用户即可，不用再检查或修改原文件")
+
+
+def extract_options(p):
+    p.add_argument("--pages", default="", help="只处理 PDF 的某些页，如 1-20 或 1-5,8")
+    p.add_argument("--ocr", choices=["auto", "ocr", "txt"], default="auto", help="ocr：强制 OCR（文字层是乱码时）")
+    p.add_argument("--image-text", choices=["auto", "all"], default="auto", help="PPT 里软件截图的文字：auto 所在页有正文就不入库，all 都入库")
+    p.add_argument("--wait", type=int, default=240, help="最多处理多少秒，没完成时退出码 3，再运行一次接着做")
+    p.add_argument("--force", action="store_true", help="文件没变也重新提取")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="doc-ingest", description="把文档提取成 Markdown 并切成知识库分段（正文不打印，省 token）")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
     p = sub.add_parser("extract", help="提取文字、表格、图片")
     p.add_argument("file")
     p.add_argument("-o", "--out", help="结果目录，默认 <文件名>.ingest")
-    p.add_argument("--pages", default="", help="只处理 PDF 的某些页，如 1-20 或 1-5,8")
-    p.add_argument("--ocr", choices=["auto", "ocr", "txt"], default="auto", help="ocr：强制 OCR（文字层是乱码时）")
-    p.add_argument("--image-text", choices=["auto", "all"], default="auto", help="PPT 里软件截图的文字：auto 所在页有正文就不入库，all 都入库")
-    p.add_argument("--wait", type=int, default=240, help="最多处理多少秒，没完成时退出码 3，再运行一次接着做")
-    p.add_argument("--force", action="store_true", help="文件没变也重新提取")
+    extract_options(p)
     p.set_defaults(f=cmd_extract)
+    p = sub.add_parser("docx", help="直接得到 Word：提取、排版、核对一条命令做完")
+    p.add_argument("file", help="原文件，或者已经提取好的 .ingest 目录")
+    p.add_argument("-o", "--output", help="Word 文件，默认 output/<文件名>.docx")
+    p.add_argument("--out-dir", help="提取结果的目录，默认 <文件名>.ingest")
+    p.add_argument("--include-hidden", action="store_true", help="PPT 的隐藏页也放进去")
+    extract_options(p)
+    p.set_defaults(f=cmd_docx)
     p = sub.add_parser("outline", help="看目录和抽样")
     p.add_argument("dir")
     p.add_argument("--limit", type=int, default=60)
