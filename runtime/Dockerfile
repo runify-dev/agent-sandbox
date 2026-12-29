@@ -205,6 +205,13 @@ RUN set -e; \
     rm -rf /tmp/flipbook; chmod -R a+rX /opt/flipbook; \
     flipbook --version
 
+# 扫描件和图片的文字识别（内置技能 doc-ingest 用）：RapidOCR 用 ONNX Runtime 运行 PaddleOCR 的 PP-OCRv6 模型，都是 Apache 2.0。
+# 版本固定：检测、识别模型（约 30MB）就在 wheel 里，不另外下载，运行时不联网。
+# ORT_DISABLE_TELEMETRY：新版 ONNX Runtime 在 Linux 上也会上报使用数据，关掉
+ENV ORT_DISABLE_TELEMETRY=1
+RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} "rapidocr==3.10.1" onnxruntime \
+    && python3 -c "import numpy; from rapidocr import RapidOCR; RapidOCR()(numpy.full((64, 200, 3), 255, 'uint8'))"
+
 # 联网搜索和读网页（内置技能 web-research）：
 # - websearch：调用和沙箱服务一起部署的 SearXNG（docker-compose 里的 searxng 服务，经 TCP 转发访问），只用 httpx
 # - webfetch：crawl4ai（unclecode/crawl4ai，Apache-2.0）用无界面 Chromium 打开网页，正文转 Markdown。

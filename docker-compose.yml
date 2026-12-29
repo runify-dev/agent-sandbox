@@ -30,9 +30,8 @@ services:
       SANDBOX_EGRESS_GRANT_TTL: ${SANDBOX_EGRESS_GRANT_TTL:-720h}
       SANDBOX_EGRESS_GRANT_MAX_TTL: ${SANDBOX_EGRESS_GRANT_MAX_TTL:-720h}
       # TCP 转发：沙箱连 sandbox-egress-proxy:<监听端口> 转到目标。8888=searxng:8080 是给 websearch 用的搜索服务，
-      # 8889=mineru:8000 是给 doc-ingest 用的文档提取服务（没启动时不影响其他功能），
-      # 自己配数据库等转发时记得把它们一起写上，比如 8888=searxng:8080,8889=mineru:8000,5432=10.0.0.8:5432
-      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-8888=searxng:8080,8889=mineru:8000}
+      # 自己配数据库等转发时记得把它一起写上，比如 8888=searxng:8080,5432=10.0.0.8:5432
+      SANDBOX_TCP_FORWARDS: ${SANDBOX_TCP_FORWARDS:-8888=searxng:8080}
       SANDBOX_PIP_INDEX_URL: ${SANDBOX_PIP_INDEX_URL:-}
       SANDBOX_NPM_REGISTRY: ${SANDBOX_NPM_REGISTRY:-}
       # 加密 secret 环境变量的密钥：openssl rand -base64 32，不配置时不能保存 secret
@@ -47,7 +46,6 @@ services:
       default: {}
       egress:
         aliases: [sandbox-egress-proxy]
-      docparse: {}
     ports:
       - "127.0.0.1:8090:8090"
 
@@ -63,31 +61,8 @@ services:
     volumes:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
-  # 文档提取（沙箱里的 doc-ingest 技能用）：MinerU basic 档，纯 CPU。默认不启动：
-  #   docker compose --profile docparse up -d --build mineru
-  # 它能按网址抓文件，所以只接入没有出网路由的 docparse 网络，免得成为绕过沙箱白名单的出口。
-  # 沙箱只能通过上面的 TCP 转发访问它
-  mineru:
-    image: agent-sandbox-mineru:latest
-    build:
-      context: ./mineru
-      args:
-        PIP_INDEX_URL: ${BUILD_PIP_INDEX_URL:-}
-        MODEL_SOURCE: ${MINERU_MODEL_SOURCE:-modelscope}
-    profiles: ["docparse"]
-    restart: unless-stopped
-    cpus: ${MINERU_CPUS:-4}
-    # 实测连续处理扫描件的峰值约 3.5GB，默认 6g 留了余量
-    mem_limit: ${MINERU_MEMORY:-6g}
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    networks: [docparse]
-
 networks:
   # 沙箱容器只接入这个网络。internal 网络没有出网路由，只能访问同网络里的白名单代理
   egress:
     name: agent-sandbox-egress
-    internal: true
-  # 沙箱服务和文档提取服务之间用，同样没有出网路由
-  docparse:
     internal: true

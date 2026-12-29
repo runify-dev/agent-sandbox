@@ -4,7 +4,8 @@
 原则：正文只在文件之间流动，不打印到终端（打印的内容会进模型上下文，费 token）；
 模型只看目录、统计和少量抽样，决定参数。
 
-  extract  调用文档提取服务（MinerU），产出 content.md、blocks.jsonl、images/
+  extract  提取文字、表格、图片，产出 content.md、blocks.jsonl、images/。全部在本机完成：
+           Office 文件和有文字层的 PDF 直接读，扫描件和图片用 RapidOCR（parse_office.py、parse_pdf.py）
   outline  看目录和抽样
   split    按标题和长度切分，产出 chunks.jsonl
   check    完整性检查，写回 info.json 的 status
@@ -25,22 +26,18 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 import unicodedata
-import urllib.error
-import urllib.request
-import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.3"
+VERSION = "2.1"
 SLIDE_EXT = {".ppt", ".pptx", ".odp"}
 TEXT_EXT = {".md", ".markdown", ".txt"}
 CSV_EXT = {".csv", ".tsv"}
-SERVICE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif",
-               ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".rtf", ".odt", ".ods", ".odp",
-               ".epub", ".ofd", ".html", ".htm"}
-NOISE = {"header", "footer", "page_number", "aside_text", "page_header", "page_footer"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
+OFFICE_EXT = {".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".xlsm", ".rtf", ".odt", ".ods", ".odp",
+              ".epub", ".html", ".htm"}
+NOISE = {"header", "footer", "page_number", "aside_text", "page_header", "page_footer", "screenshot_text"}
 DEFAULT_EXCLUDE = ["参考文献", "References", "Bibliography", "书末索引"]
 CJK = r"\u3400-\u9fff\uf900-\ufaff"
 EXIT_RUNNING = 3
@@ -97,53 +94,10 @@ def need_chunks(d):
     return read_jsonl(d / "chunks.jsonl")
 
 
-# ---------------------------------------------------------------- 提取服务客户端
-
-def service_url():
-    url = os.environ.get("DOC_PARSE_URL", "").strip()
-    if url:
-        return url.rstrip("/")
-    # 沙箱服务注入的转发提示，形如 sandbox-egress-proxy:8889->mineru:8000
-    for hint in os.environ.get("SANDBOX_TCP_FORWARDS", "").split(","):
-        src, _, dst = hint.strip().partition("->")
-        if dst.split(":")[0] == "mineru":
-            return "http://" + src
-    die("没有配置文档提取服务：沙箱里既没有 DOC_PARSE_URL，SANDBOX_TCP_FORWARDS 里也没有转发到 mineru 的端口。"
-        "这要由管理员部署，不要自己安装 OCR 工具代替，告诉用户即可")
-
-
-# 转发是内网直连，不能走沙箱的 HTTP 代理
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-def api(method, url, data=None, headers=None, timeout=60, raw=False):
-    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
-    try:
-        with _opener.open(req, timeout=timeout) as r:
-            body = r.read()
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")
-        try:
-            detail = json.loads(detail)["error"]["message"]
-        except (ValueError, KeyError, TypeError):
-            pass
-        err = RuntimeError(f"提取服务返回 {e.code}：{clip(str(detail), 300)}")
-        err.code = e.code
-        raise err from None
-    except (urllib.error.URLError, OSError) as e:
-        err = RuntimeError(f"连不上提取服务 {url.split('/v1')[0]}：{getattr(e, 'reason', e)}。可能没有启动，告诉用户联系管理员")
-        err.code = 0
-        raise err from None
-    return body if raw else json.loads(body)
-
-
-def on_base(base, url):
-    """服务返回的上传、下载地址只取路径部分：主机名是它自己看到的，沙箱里不一定能用"""
-    return base + re.sub(r"^[a-z]+://[^/]+", "", url)
-
+# ---------------------------------------------------------------- 页码
 
 def parse_pages(spec, total):
-    """"1-5,8" → [1,2,3,4,5,8]；空串是全部。写法不对或超出范围时返回 None，交给服务去判断"""
+    """"1-5,8" → [1,2,3,4,5,8]；空串是全部。写法不对或超出范围时返回 None"""
     if not spec:
         return list(range(1, total + 1))
     out = []
@@ -155,10 +109,6 @@ def parse_pages(spec, total):
     return sorted(set(out))
 
 
-def spec_of(pages):
-    return compact(pages, limit=10 ** 6).replace("、", ",")
-
-
 def pdf_page_count(src):
     try:
         r = subprocess.run(["pdfinfo", str(src)], capture_output=True, timeout=60)
@@ -168,167 +118,7 @@ def pdf_page_count(src):
     return int(m[1]) if m else 0
 
 
-def plan_batches(src, pages, size):
-    """长 PDF 按页分批，返回 [[页码…]…]；不需要分批或数不出页数时返回 [None]，整份一次处理"""
-    if src.suffix.lower() != ".pdf" or size <= 0:
-        return [None]
-    nums = parse_pages(pages, pdf_page_count(src))
-    if not nums or len(nums) <= size:
-        return [None]
-    # 最后一批太小就并进前一批
-    n = max(1, round(len(nums) / size)) if len(nums) % size < size // 3 else -(-len(nums) // size)
-    step = -(-len(nums) // n)
-    return [nums[i:i + step] for i in range(0, len(nums), step)]
-
-
-def cut_pdf(src, nums, dst):
-    """只上传这一批的页，不重复上传整份文件。退出码 3 是有警告但已写出"""
-    try:
-        r = subprocess.run(["qpdf", str(src), "--pages", ".", spec_of(nums), "--", str(dst)], capture_output=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return r.returncode in (0, 3) and dst.is_file()
-
-
-def submit(base, src, pages, ocr):
-    size = src.stat().st_size
-    body = {"tier": "basic", "ocr_mode": ocr, "page_range": pages,
-            # 不把原文件名传给服务：日志里不留用户的文件名
-            "files": [{"file_name": "document" + src.suffix.lower(), "bytes": size}]}
-    task = api("POST", f"{base}/v1/tasks", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    up = task["files"][0]["upload"]
-    with open(src, "rb") as f:
-        headers = {**up["headers"], "Content-Length": str(size)}
-        headers.setdefault("Content-Type", "application/octet-stream")
-        api("PUT", on_base(base, up["url"]), f, headers, timeout=600)
-    return task["task_id"]
-
-
-def run_service(src, d, pages, ocr, wait, sha, size):
-    """返回 [(这一批的原始页码或 None, 结果 zip 的内容)…] 和解析信息。
-    没在 wait 秒内完成时退出码 3；做完的批次存在 parts/，同样的命令再运行一次会接着做"""
-    base = service_url()
-    state, parts = d / "task.json", d / "parts"
-    want = {"pages": pages, "ocr": ocr, "sha256": sha, "batch": size}
-    st = json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {}
-    if st.get("want") != want:
-        shutil.rmtree(parts, ignore_errors=True)
-        st = {"want": want, "batches": [{"pages": x} for x in plan_batches(src, pages, size)], "parse": {}}
-    parts.mkdir(exist_ok=True)
-    todo = st["batches"]
-
-    def save():
-        write_atomic(state, json.dumps(st))
-
-    def label(b):
-        return f"第 {compact(b['pages'])} 页" if b["pages"] else ""
-    t0 = time.time()
-    try:
-        for i, b in enumerate(todo):
-            out = parts / f"{i}.zip"
-            if b.get("done") and out.is_file():
-                continue
-            tries = lost = resubmit = 0
-            while True:
-                task = None
-                if b.get("task_id"):
-                    try:
-                        task = api("GET", f"{base}/v1/tasks/{b['task_id']}")
-                    except RuntimeError as e:
-                        # 404：服务重启过或结果过期，重新提交这一批
-                        if e.code != 404:
-                            raise
-                if task is None or task["status"] in ("failed", "canceled", "waiting-file"):
-                    piece, spec = src, pages
-                    if b["pages"]:
-                        spec = spec_of(b["pages"])
-                        cut = parts / "batch.pdf"
-                        cut.unlink(missing_ok=True)
-                        b["cut"] = cut_pdf(src, b["pages"], cut)
-                        if b["cut"]:
-                            piece, spec = cut, ""
-                    b["task_id"] = submit(base, piece, spec, ocr)
-                    (parts / "batch.pdf").unlink(missing_ok=True)
-                    save()
-                    task = {"status": "pending"}
-                while task["status"] not in ("completed", "partial", "failed", "canceled"):
-                    if time.time() - t0 > wait:
-                        word = "排队中" if task["status"] == "pending" else "处理中"
-                        done = f"，已完成 {i}/{len(todo)} 批" if len(todo) > 1 else ""
-                        print(f"还没完成（{word}{done}，这次等了 {int(time.time() - t0)} 秒）。再运行一次同样的命令会接着做，不会重新开始")
-                        sys.exit(EXIT_RUNNING)
-                    time.sleep(1.5)
-                    try:
-                        task, lost = api("GET", f"{base}/v1/tasks/{b['task_id']}"), 0
-                    except RuntimeError as e:
-                        # 服务可能正在重启：连不上先等一会儿；重启后任务没了就重新提交这一批
-                        lost += 1
-                        if e.code == 404 and lost <= 40:
-                            task = {"status": "lost"}
-                            break
-                        if e.code not in (0, 502, 503) or lost > 40:
-                            raise
-                if task["status"] == "lost":
-                    b.pop("task_id", None)
-                    resubmit += 1
-                    if resubmit > 2:
-                        die("提取服务反复丢失任务，可能内存不足在不断重启，告诉用户联系管理员")
-                    continue
-                f = task["files"][0]
-                if f["status"] == "completed" and f.get("result_url"):
-                    break
-                b.pop("task_id", None)
-                save()
-                tries += 1
-                if tries > 1 or len(todo) == 1:
-                    why = (f.get("error") or {}).get("message") or task["status"]
-                    die(f"提取失败{('（' + label(b) + '）') if label(b) else ''}：{why}。"
-                        + ("前面的批次已保存，再运行一次会从这一批重试；一直失败就用 --pages 跳过这几页，并告诉用户"
-                           if len(todo) > 1 else "文件可能损坏或加了密码"))
-            tmp = parts / "part.tmp"
-            tmp.write_bytes(api("GET", on_base(base, f["result_url"]), timeout=600, raw=True))
-            os.replace(tmp, out)
-            b["done"] = True
-            st["parse"] = f.get("parse") or {}
-            save()
-    except RuntimeError as e:
-        die(str(e))
-    return [(b["pages"] if b.get("cut") else None, (parts / f"{i}.zip").read_bytes()) for i, b in enumerate(todo)], st["parse"]
-
-
-# ---------------------------------------------------------------- 渲染：MinerU 的块 → 文本
-
-SYMBOLS = {"pm": "±", "times": "×", "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠",
-           "approx": "≈", "sim": "~", "cdot": "·", "circ": "°", "mu": "μ", "alpha": "α", "beta": "β",
-           "gamma": "γ", "delta": "δ", "Delta": "Δ", "%": "%", "$": "$", "&": "&", "_": "_", "#": "#"}
-SUPER = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
-
-
-def simplify_math(s):
-    r"""OCR 常把普通数字当成公式（如 1 1 . 2 \%），搜索时会找不到。能还原成普通文字的就还原，真公式返回 None"""
-    t = re.sub(r"\\(?:left|right)(?![a-zA-Z])|\\[,;:! ]", "", s)
-    t = re.sub(r"\\(?:mathrm|text|mathbf|mathit|textbf|textit)\s*\{([^{}]*)\}", lambda m: m.group(1).strip(), t)
-    t = re.sub(r"\\([a-zA-Z]+|[%$&_#])", lambda m: SYMBOLS.get(m.group(1), m.group(0)), t)
-    t = re.sub(r"\s+", "", t)
-    t = re.sub(r"\^\{?(\[[\d,\-–]+\])\}?", r"\1", t)             # 引用角标 ^{[27]}
-    t = re.sub(r"\^\{?([+-]?\d+)\}?", lambda m: m.group(1).translate(SUPER), t)
-    if re.search(r"[\\{}^_]", t):
-        return None
-    # 连着两个以上字母运算的多半是真公式；只还原以数字为主的
-    if not re.search(r"\d", t) or re.search(r"[A-Za-z]{1,}[=+*/][A-Za-z]", t):
-        return None
-    return t
-
-
-def clean_math_in(s):
-    def sub(m):
-        inner = m.group(1)
-        if not re.search(r"\\|\^|\d\s+[\d.]", inner):
-            return m.group(0)
-        plain = simplify_math(inner)
-        return m.group(0) if plain is None else plain
-    return re.sub(r"\$([^$\n]{1,120})\$", sub, s)
-
+# ---------------------------------------------------------------- 渲染：页面块 → 文本
 
 def inline(c):
     if c is None:
@@ -337,12 +127,7 @@ def inline(c):
         return c
     if isinstance(c, list):
         return "".join(inline(x) for x in c)
-    t = c.get("type")
-    body = c.get("content", "")
-    if t == "equation_inline":
-        plain = simplify_math(body if isinstance(body, str) else inline(body))
-        return plain if plain is not None else f"${inline(body).strip()}$"
-    return inline(body)
+    return inline(c.get("content", ""))
 
 
 def list_lines(c):
@@ -351,7 +136,7 @@ def list_lines(c):
         if isinstance(x, dict) and x.get("type") == "list":
             out += ["  " + y for y in list_lines(x.get("content", []))]
         else:
-            s = inline(x).strip()
+            s = inline(x).strip("\n").rstrip()  # 行首的空格是缩进层级
             if s:
                 out.append(s)
     return out
@@ -360,7 +145,7 @@ def list_lines(c):
 class TableParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.rows, self.cell, self.eq = [], None, None
+        self.rows, self.cell = [], None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -375,19 +160,12 @@ class TableParser(HTMLParser):
                 return min(max(int(v), 1), 1000) if v.isdigit() else 1
             self.cell = {"t": "", "r": span("rowspan"), "c": span("colspan"), "h": tag == "th"}
             self.rows[-1].append(self.cell)
-        elif tag == "eq" and self.cell is not None:
-            self.eq = len(self.cell["t"])
         elif tag in ("br", "p", "li") and self.cell is not None and self.cell["t"]:
             self.cell["t"] += " "
 
     def handle_endtag(self, tag):
-        if tag == "eq" and self.cell is not None and self.eq is not None:
-            t = self.cell["t"]
-            plain = simplify_math(t[self.eq:])
-            self.cell["t"] = t[:self.eq] + (f"${t[self.eq:].strip()}$" if plain is None else plain)
-            self.eq = None
-        elif tag in ("td", "th"):
-            self.cell = self.eq = None
+        if tag in ("td", "th"):
+            self.cell = None
 
     def handle_data(self, data):
         if self.cell is not None:
@@ -424,7 +202,7 @@ def parse_table(src):
                 col += 1
                 continue
             c = cells.pop(0)
-            t = clean_math_in(re.sub(r"\s+", " ", c["t"]).strip())
+            t = re.sub(r"\s+", " ", c["t"]).strip()
             # 占满整行的小标题只写一次
             whole = i >= nhead and len(r) == 1 and c["c"] >= width
             for k in range(c["c"]):
@@ -478,8 +256,6 @@ def render(b):
                 out["images"].append(x["image_path"])
             if xt == "table_body":
                 title, head, rows = parse_table(x.get("content") or "")
-                if head:
-                    head, rows = clean_grid(head, rows)
                 if title:
                     cap.append(title)
                 if head:
@@ -502,9 +278,7 @@ def render(b):
         out["text"] = "\n\n".join(x for x in parts + [" ".join(foot)] if x)
     elif t == "list":
         out.update(type="list", text="\n".join(list_lines(c)))
-    elif t in ("equation", "equation_interline", "interline_equation"):
-        out["text"] = f"$$\n{inline(c).strip().strip('$').strip()}\n$$"
-    elif t.startswith("code") or t == "algorithm":
+    elif t == "code":
         body = clean_code(inline(c)).strip("\n")
         if not body.strip():
             return None
@@ -527,34 +301,8 @@ def clean_code(t):
     """只去掉确定没有信息的东西，不猜内容：命令行表格的边框、连续空行；mysql> 提示符认错的改回来"""
     lines = [x for x in t.split("\n") if not is_border(x)]
     t = re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    t = re.sub(r"(\*{20,} ?\d+)\W{1,2}r\w{0,2} ?(\*{20,})", r"\1. row \2", t)
     return re.sub(r"^(\s*)mysq[1I|]\s?>", r"\1mysql>", t, flags=re.M)
-
-
-def clean_grid(head, rows):
-    """修正两种稳定出现的表格识别错误，并去掉命令行表格的边框残留"""
-    if any(all(is_border(c) or not c for c in r) and any(r) for r in rows):
-        def tidy(c):
-            return re.sub(r"(?:\s*\|+|\s+I|\s+[1I|]?\s*-*[+十])$", "", c).strip()
-        rows = [r for r in rows if not all(is_border(c) or not c for c in r)]
-        rows = [[tidy(c) for c in r] for r in rows if any(c and c != h for c, h in zip(r, head))]  # 重复的表头也去掉
-        head = [tidy(c) for c in head]
-    n = len(head)
-    h = n // 2
-    # 第一行数据接在了表头后面，表头自己又重复了一次
-    if n % 2 == 0 and n >= 4 and rows and all(head[:h]) and not any(head[h:]) and rows[0][:h] == head[:h] and any(rows[0][h:]) \
-            and all(not any(r[h:]) for r in rows[1:]):
-        return head[:h], [rows[0][h:]] + [r[:h] for r in rows[1:]]
-    if n % 2 == 0 and n >= 4 and rows and all(head) and all(not any(r[n // 2:]) and any(r[:n // 2]) for r in rows):
-        head, rows = head[:n // 2], [head[n // 2:]] + [r[:n // 2] for r in rows]
-    # 1 000 000 被拆成两列：右边一列没有表头，并且全是三位数字
-    k = 1
-    while k < len(head):
-        if not head[k] and rows and all(re.fullmatch(r"\d{1,3}(?: \d{3})*", r[k - 1]) and re.fullmatch(r"\d{3}(?: \d{3})*", r[k]) for r in rows):
-            rows = [r[:k - 1] + [r[k - 1] + " " + r[k]] + r[k + 1:] for r in rows]
-            head = head[:k] + head[k + 1:]
-        else:
-            k += 1
-    return head, rows
 
 
 def is_intro(s):
@@ -571,106 +319,13 @@ def join_text(a, b):
     return a + " " + b
 
 
-CODE_TEX = re.compile(r"\\(?:texttt|mathtt|mathsf|tt)\b|\\text\s*\{\s*->")
-
-
-def tex_to_code(t):
-    """被认成公式的等宽字体代码（{ \\tt S E L E C T ~ …}）尽量还原成普通文字；还原不出像样的结果时返回 None"""
-    t = re.sub(r"\\(?:begin|end)\s*\{[a-z]+\*?\}|\\tag\s*\{[^{}]*\}|&", " ", t)
-    t = re.sub(r"\\\\", "\n", t)
-    t = t.replace("\\_", "_").replace("\\ldots", "...").replace("\\star", "*").replace("~", "\x01")
-    t = re.sub(r"_\s*\{\s*_?\s*\}", "_", t)
-    t = re.sub(r"\\(?:quad|qquad|[ ,;:!])", "\x01", t)
-    t = re.sub(r"\\[a-zA-Z]+", " ", t)
-    for _ in range(6):  # 花括号里一个字母一个空格，去掉空格就是一个词
-        t2 = re.sub(r"\{([^{}]*)\}", lambda m: "\x01" + re.sub(r"[ \t]+", "", m.group(1)) + "\x01", t)
-        if t2 == t:
-            break
-        t = t2
-    t = re.sub(r"(?<=\b\w) (?=\w\b)", "", t).replace("^", "")
-    t = "\n".join(re.sub(r"[ \x01]+", " ", x).strip() for x in t.split("\n"))
-    t = re.sub(r" ?_ ?", "_", re.sub(r"\n{2,}", "\n", t)).strip()
-    words = re.findall(r"\w+", t)
-    single = sum(len(w) == 1 and w.isalpha() for w in words)
-    return t if len(words) >= 3 and single <= 0.25 * len(words) and not re.search(r"[\\{}]", t) else None
-
-
-class TextLayer:
-    """按坐标从 PDF 自带的文字层取原文。代码、命令行输出用它最准：不受识别错误影响，页面右边被裁掉的部分也在"""
-
-    def __init__(self, src):
-        self.src, self.size = src, {}
-        try:
-            r = subprocess.run(["pdfinfo", "-f", "1", "-l", "100000", str(src)], capture_output=True, timeout=120)
-        except (OSError, subprocess.TimeoutExpired):
-            return
-        rot = {int(p) for p, v in re.findall(rb"^Page\s+(\d+) rot:\s+(\d+)", r.stdout, re.M) if int(v)}
-        for p, w, h in re.findall(rb"^Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+)", r.stdout, re.M):
-            if int(p) not in rot:
-                self.size[int(p)] = (float(w), float(h))
-
-    def get(self, page, bbox):
-        if page not in self.size or not bbox or max(bbox) > 1.01:
-            return ""
-        w, h = self.size[page]
-        # 识别框常偏窄，左边放宽一些，免得丢掉行首字母
-        x, y = max(0, int(bbox[0] * w) - 15), max(0, int(bbox[1] * h) - 2)
-        cmd = ["pdftotext", "-enc", "UTF-8", "-layout", "-f", str(page), "-l", str(page), "-x", str(x), "-y", str(y),
-               "-W", str(int(w * 2)), "-H", str(int((bbox[3] - bbox[1]) * h) + 5), str(self.src), "-"]
-        try:
-            r = subprocess.run(cmd, capture_output=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
-        lines = [x.rstrip() for x in r.stdout.decode("utf-8", "replace").replace("\f", "").split("\n")]
-        lines = [x for x in lines if x]
-        pad = min((len(x) - len(x.lstrip()) for x in lines), default=0)
-        return "\n".join(x[pad:] for x in lines)
-
-
 PROMPT = re.compile(r"(?:mysq[l1I|]\s?>|->\s)")
 
 
-def code_area(b, others):
-    """代码块上下延伸到相邻的块为止：识别框之间漏掉的代码行也在文字层里，中间不会有别的内容"""
-    x = b.get("bbox")
-    if not x or max(x) > 1.01:
-        return None
-    above = [o["bbox"][3] for o in others if o is not b and o.get("bbox") and o["bbox"][3] <= x[1] + 0.01]
-    below = [o["bbox"][1] for o in others if o is not b and o.get("bbox") and o["bbox"][1] >= x[3] - 0.01]
-    top = min(x[1], max(above) + 0.004) if above else min(x[1], 0.05)
-    end = max(x[3], min(below) - 0.004) if below else max(x[3], 0.94)
-    # 并排的两栏里，上下的空隙可能是另一栏的内容，不延伸
-    wide = x[2] - x[0] > 0.35 or not any(o is not b and o.get("bbox") and o["bbox"][1] < x[3] and o["bbox"][3] > x[1] for o in others)
-    return [x[0], top, x[2], end] if wide else x
-
-
-def fix_code(b, r, page, layer, others=()):
-    """代码块和被认成公式的代码：有文字层就取原文，没有就尽量还原，并标记出来供检查"""
-    raw = r["text"]
-    if r["type"] == "text" and PROMPT.match(raw) and not re.search(rf"[{CJK}]", raw):
-        r = {**r, "type": "code", "text": "```\n" + clean_code(raw) + "\n```"}
-        raw = r["text"]
-    if not CODE_TEX.search(raw) and r["type"] != "code":
-        return r
-    inner = re.sub(r"^```\n|\n```$", "", raw)
-    tex = bool(CODE_TEX.search(raw))
-    # 正文里夹一个公式的不动，只处理整块都是公式的
-    if tex and r["type"] != "code" and re.search(rf"[{CJK}]", raw):
-        return r
-    if layer:
-        t = layer.get(page, code_area(b, others))
-        # 取到的要和识别结果大致是同一段内容；公式形式的无从比较，只要求是正常文字
-        same = norm(t)
-        ok = len(same) >= 4 and "\ufffd" not in t
-        if ok and not tex:
-            ok = len(same) >= 0.6 * len(norm(inner)) and numbers(t).total() >= 0.5 * numbers(inner).total()
-        if ok:
-            return {**r, "type": "code", "text": "```\n" + clean_code(t).strip("\n") + "\n```"}
-    if tex:
-        t = tex_to_code(inner.strip().strip("$").strip())
-        if t:
-            return {**r, "type": "code", "text": "```\n" + clean_code(t) + "\n```", "flag": "公式还原"}
-        return {**r, "flag": "公式"}
+def fix_code(r):
+    """以命令提示符开头、没有中文的段落是代码"""
+    if r["type"] == "text" and PROMPT.match(r["text"]) and not re.search(rf"[{CJK}]", r["text"]):
+        return {**r, "type": "code", "text": "```\n" + clean_code(r["text"]) + "\n```"}
     return r
 
 
@@ -700,21 +355,22 @@ def follows(a, z):
     return open_code(a) or bool(re.search(r"^mysql>", a, re.M))
 
 
-def from_middle(mid, sheets=None, layer=None, paged=False):
+def from_pages(pages, paged=False):
+    """页面块 → 整份文档的块：去页眉页脚，接上跨页的段落和代码。paged 是 PDF、图片这类按版面分页的"""
     blocks, notes, removed = [], [], []
     page_chars, marks = [], []
-    for i, pg in enumerate(mid["pages"]):
+    for i, pg in enumerate(pages):
         page = pg.get("page_idx", i) + 1
         n = pics = 0
         first = True  # 这一页的第一个正文块
-        if sheets and i < len(sheets):  # Excel：每个工作表一页，表名当标题
-            blocks.append({"type": "heading", "level": 1, "text": sheets[i], "images": [], "page": [page, page]})
         for b in pg.get("blocks", []):
             r = render(b)
             if r is None:
                 continue
             if paged:
-                r = fix_code(b, r, page, layer, pg["blocks"])
+                r = fix_code(r)
+            if b.get("low"):
+                r["low"] = b["low"]
             n += len(re.sub(r"\s", "", re.sub(r"!\[\]\([^)]*\)", "", r["text"])))
             pics += len(r["images"]) if r["type"] != "table" else 0
             r["page"] = [page, page]
@@ -734,20 +390,12 @@ def from_middle(mid, sheets=None, layer=None, paged=False):
             if paged and page > 3 and r["type"] == "heading" and r["level"] == 0:
                 r["level"] = 1
             prev = blocks[-1] if blocks else None
-            if b.get("continues_prev") and r["type"] in ("text", "reference"):
-                same = next((x for x in reversed(blocks) if x["type"] == r["type"]), None)
-                if same:
-                    same["text"] = join_text(same["text"], r["text"])
-                    same["page"][1] = page
-                    first = False
-                    continue
             turned = first and prev and prev["page"][1] == page - 1
             if paged and prev and prev["type"] == r["type"] and (turned or r["type"] == "code"):
                 a, z = prev["text"], r["text"]
                 if r["type"] == "code":
                     if follows(a, z):
                         prev["text"] = join_code(a, z)
-                        prev.update({k: r[k] for k in ("flag",) if k in r})
                     else:
                         a = None
                 elif len(a) > 20 and re.search(rf"[{CJK}，、]$", a) and re.match(rf"[{CJK}A-Za-z“‘（(《]", z) \
@@ -757,6 +405,8 @@ def from_middle(mid, sheets=None, layer=None, paged=False):
                     a = None
                 if a is not None:
                     prev["page"][1] = page
+                    if r.get("low"):
+                        prev["low"] = prev.get("low", []) + r["low"]
                     first = False
                     continue
             first = False
@@ -837,7 +487,7 @@ def slide_info(src):
     try:
         import pptx
         deck = pptx.Presentation(str(src))
-        height = deck.slide_height or 1
+        height, width = deck.slide_height or 1, deck.slide_width or 1
         out = {}
         for n, slide in enumerate(deck.slides, 1):
             rows = []
@@ -864,27 +514,27 @@ def slide_info(src):
                         continue
                     size = max((r.font.size.pt for p in s.text_frame.paragraphs for r in p.runs if r.font.size), default=0)
                     main = s.is_placeholder and s.placeholder_format.type in (1, 3)  # TITLE、CENTER_TITLE
-                    rows.append((y / height, x, size, text, main))
+                    box = [x / width, y / height, fx((s.left or 0) + (s.width or 0)) / width, fy((s.top or 0) + (s.height or 0)) / height]
+                    rows.append((y / height, x, size, text, main, box))
             walk(slide.shapes)
             top = [r for r in rows if r[4]] or [r for r in rows if r[3].lower() in ("目录", "contents", "agenda")] or [r for r in rows if r[0] < 0.25]
             big = max((r[2] for r in top or rows), default=0)
             # 上方没有就取全页最大的字，如封面、目录、结束页
             pool = [r for r in top if not r[2] or r[2] > 0.6 * big] or [r for r in rows if r[2] == big]
-            parts = []
+            parts, box = [], None
             if pool:
                 y = min(r[0] for r in pool)
                 parts = [r[3] for r in sorted(pool, key=lambda r: r[1]) if abs(r[0] - y) < 0.04]
+                box = next(r[5] for r in pool if r[3] == parts[0])
                 if len("".join(parts)) > 60:
                     parts = parts[:1]
-            out[n] = {"parts": parts, "hidden": slide._element.get("show") == "0"}
+            out[n] = {"parts": parts, "box": box, "hidden": slide._element.get("show") == "0"}
         return out
     except Exception:  # 老格式 .ppt、.odp，或者文件不规范：退回用提取结果里的第一行当标题
         return {}
 
 
 CJK_ONLY = re.compile(r"^[\u4e00-\u9fff ]+$")
-AUTO_ALT = re.compile(r"(?:\n\n[^\n]*)?\n\n(?:AI 生成的内容可能不正确。?|AI-generated content may be incorrect\.?)"
-                      r"|\n\n[^\n]*(?:已自动生成说明|Description automatically generated)[^\n]*")
 
 
 def by_slide(blocks, slides, removed):
@@ -1025,45 +675,34 @@ def compare_text_layer(src, text, page_chars):
             "missing_numbers": [k for k, _ in miss.most_common(8)]}
 
 
-def read_result(data, d, nums, by_page, tag):
-    """解开一批的结果：图片写到 images/，返回 middle_json。nums 是这一批各页在原文件里的页码"""
-    mid, rename = None, {}
+def begin(d, want):
+    """每页的中间结果存在 parts/。换了文件或参数就从头来"""
+    state = d / "task.json"
+    if not state.is_file() or json.loads(state.read_text(encoding="utf-8")) != want:
+        shutil.rmtree(d / "parts", ignore_errors=True)
+        shutil.rmtree(d / "images", ignore_errors=True)
+        write_atomic(state, json.dumps(want))
 
-    def new_name(base):
-        # 服务按页序从 0 编号，改成原文件的页码，和分段里的页码对得上，各批之间也不会重名
-        m = re.match(r"page_(\d+)_(.+)", base) if by_page else None
-        if not m:
-            return tag + base
-        k = int(m[1])
-        return f"p{nums[k] if nums and k < len(nums) else k + 1}_{m[2]}"
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for n in z.namelist():
-            base = n.rsplit("/", 1)[-1]
-            if base == "middle_json.json" or base.endswith("_middle.json"):
-                mid = json.loads(z.read(n))
-            elif re.search(r"(^|/)images/[^/]+$", n):  # 只取文件名，不信任压缩包里的路径
-                (d / "images").mkdir(exist_ok=True)
-                rename[base] = new_name(base)
-                (d / "images" / rename[base]).write_bytes(z.read(n))
-    if mid is None:
-        die("提取服务的结果里没有 middle_json，服务版本可能不对，告诉用户联系管理员")
 
-    def walk(x):
-        if isinstance(x, dict):
-            if isinstance(x.get("image_path"), str):
-                base = x["image_path"].rsplit("/", 1)[-1]
-                x["image_path"] = "images/" + rename.get(base, base)
-            for v in x.values():
-                walk(v)
-        elif isinstance(x, list):
-            for v in x:
-                walk(v)
-    walk(mid["pages"])
-    if nums:
-        for i, pg in enumerate(mid["pages"]):
-            k = pg.get("page_idx", i)
-            pg["page_idx"] = nums[k] - 1 if k < len(nums) else k
-    return mid
+def read_pages(src, ext, d, a):
+    """→ (页面块, PPT 每页的标题和隐藏状态, 方式, 有没有用到 OCR, 提示)"""
+    if ext in OFFICE_EXT:
+        import parse_office
+        pages, slides, warn = parse_office.parse(src, ext, d, lambda raw: decode(raw)[0], slide_info, a.image_text)
+        return pages, slides, "text", any(b.pop("ocr", False) for p in pages for b in p["blocks"]), warn
+    import parse_pdf
+    total = pdf_page_count(src) if ext == ".pdf" else parse_pdf.image_frames(src)
+    if not total:
+        raise RuntimeError("读不出页数")
+    nums = parse_pages(a.pages, total)
+    if not nums:
+        die(f"--pages 写法不对或超出范围，这个文件共 {total} 页；写法如 1-20 或 1-5,8")
+
+    def stop(done, n, used):
+        print(f"还没完成（已处理 {done}/{n} 页，这次用了 {used} 秒）。再运行一次同样的命令会接着做，不会重新开始")
+        sys.exit(EXIT_RUNNING)
+    pages, mode, scanned = parse_pdf.parse(src, d, nums, a.ocr, a.wait, ext == ".pdf", stop)
+    return pages, {}, mode, True, []
 
 
 def cmd_extract(a):
@@ -1071,7 +710,7 @@ def cmd_extract(a):
     if not src.is_file():
         die(f"没有这个文件：{src}")
     ext = src.suffix.lower()
-    if ext not in TEXT_EXT | CSV_EXT | SERVICE_EXT:
+    if ext not in TEXT_EXT | CSV_EXT | IMAGE_EXT | OFFICE_EXT | {".pdf"}:
         die(f"不支持 {ext or '没有扩展名的'} 文件。支持 PDF、图片、Word、PPT、Excel、CSV、HTML、EPUB、Markdown、TXT；压缩包先解压")
     d = Path(a.out) if a.out else src.with_name(src.name + ".ingest")
     sha = hashlib.sha256()
@@ -1079,17 +718,17 @@ def cmd_extract(a):
         for part in iter(lambda: f.read(1 << 20), b""):
             sha.update(part)
     sha = sha.hexdigest()
-    opts = {"pages": a.pages, "ocr": a.ocr}
+    opts = {"pages": a.pages, "ocr": a.ocr, "image_text": a.image_text}
     if (d / "info.json").is_file() and not a.force:
         info = load_info(d)
-        if info["file"]["sha256"] == sha and info["extract"]["options"] == opts:
+        if info["file"]["sha256"] == sha and info["extract"]["options"] == opts and info["extract"].get("version") == VERSION:
             print("文件没有变化，沿用上次的提取结果（要重新提取加 --force）")
             return summary(d, info)
         if info["file"]["sha256"] != sha and not a.out and info["file"]["name"] != src.name:
             die(f"{d} 是另一个文件的结果，用 -o 指定别的目录")
     d.mkdir(parents=True, exist_ok=True)
 
-    removed, page_chars, engine, layer = [], [], "local", None
+    removed, page_chars, engine, layer, mode, ocr, warn = [], [], "local", None, "text", False, []
     if ext in TEXT_EXT:
         s, enc = decode(src.read_bytes())
         blocks = from_text(s)
@@ -1106,36 +745,23 @@ def cmd_extract(a):
         blocks = [{"type": "table", "level": None, "text": table_md(rows[0], rows[1:]), "images": [], "page": [1, 1]}]
         engine = f"local({enc})"
     else:
-        results, parse = run_service(src, d, a.pages, a.ocr, a.wait, sha, a.batch)
-        shutil.rmtree(d / "images", ignore_errors=True)
-        mid = None
-        for i, (nums, data) in enumerate(results):
-            part = read_result(data, d, nums, ext == ".pdf" or ext in SLIDE_EXT, f"b{i + 1}_" if len(results) > 1 else "")
-            if mid is None:
-                mid = part
-            else:
-                mid["pages"] += part["pages"]
-        del results
-        mode = ((mid.get("extensions") or {}).get("mineru") or {}).get("parse_mode")
-        paged = ext == ".pdf"
-        sheets = None
-        if ext == ".xlsx":
-            try:
-                import openpyxl
-                wb = openpyxl.load_workbook(src, read_only=True)
-                sheets = wb.sheetnames if len(wb.sheetnames) == len(mid["pages"]) else None
-                wb.close()
-            except Exception:  # 只是补表名，失败不影响提取
-                sheets = None
-        # OCR 模式下的文字层（如果有）是别的软件识别的，不一定可靠，不用
-        blocks, removed, page_chars = from_middle(mid, sheets, TextLayer(src) if paged and mode == "txt" else None, paged)
-        for b in blocks:
-            if b["type"] == "image" and not paged:
-                b["text"] = AUTO_ALT.sub("", b["text"])
+        paged = ext not in OFFICE_EXT
+        begin(d, {"sha256": sha, "version": VERSION, **opts})
+        try:
+            pages, slides, mode, ocr, warn = read_pages(src, ext, d, a)
+        except Exception as e:  # 各种格式的库抛出的异常五花八门
+            if os.environ.get("DOC_INGEST_DEBUG"):
+                raise
+            die(f"打不开这个文件，可能损坏或加了密码：{type(e).__name__} {clip(str(e), 200)}")
+        blocks, removed, page_chars = from_pages(pages, paged)
         if ext in SLIDE_EXT:
-            blocks = by_slide(blocks, slide_info(src) if ext == ".pptx" else {}, removed)
-        engine = "mineru " + str(parse.get("parser_version") or mid["metadata"]["producer"].get("version", ""))
-        opts_mode = mode
+            blocks = by_slide(blocks, slides, removed)
+            live = {b["page"][0] for b in blocks if not b.get("skip")}
+            for kind, say in (("picture", "整页是图片，文字是从图里认出来的，顺序可能乱"), ("diagram", "是流程图、架构图这类图示，只留下了文字，箭头和层级关系没有了")):
+                look = [n for n in sorted(live) if slides.get(n, {}).get("look") == kind]
+                if look:
+                    warn.append(f"第 {compact(look)} 页{say}；要看图补一段说明")
+        engine = "rapidocr" if mode == "ocr" else "local"
     if not any(b["type"] != "heading" for b in blocks):
         (d / "task.json").unlink(missing_ok=True)
         shutil.rmtree(d / "parts", ignore_errors=True)
@@ -1152,7 +778,7 @@ def cmd_extract(a):
         "doc_id": sha[:12],
         "file": {"name": src.name, "sha256": sha, "type": ext[1:], "bytes": src.stat().st_size,
                  "pages": len(page_chars) or None},
-        "extract": {"engine": engine, "options": opts, "mode": opts_mode if page_chars else "text",
+        "extract": {"engine": engine, "version": VERSION, "options": opts, "mode": mode, "ocr": ocr, "warnings": warn,
                     "chars": chars, "removed": dict(collections.Counter(r["type"] for r in removed)),
                     "text_layer": layer,
                     # 只有以图为主、几乎没有文字的页才记
@@ -1165,7 +791,7 @@ def cmd_extract(a):
 
 
 def picture_pages(content, blocks):
-    """标题以外几乎没有字、只有图片的 PPT 页；图里的字不会提取。封面本来字就少，不算"""
+    """标题以外几乎没有字、只有图片的 PPT 页。图里的字识别得到就不算。封面本来字就少，不算"""
     n, pics = collections.Counter(), set()
     for b in blocks:
         if b.get("skip"):
@@ -1187,17 +813,21 @@ def summary(d, info):
           + "，".join(f"{names.get(k, k)} {v}" for k, v in kinds.most_common()))
     if e["mode"] == "ocr":
         print("方式：OCR（扫描件）。金额、日期、编号可能认错，关键数据要对照原图")
-    if e["removed"]:
-        print(f"去掉了页眉页脚等 {sum(e['removed'].values())} 处（留底在 removed.jsonl）")
+    shots = e["removed"].get("screenshot_text", 0)
+    if sum(e["removed"].values()) > shots:
+        print(f"去掉了页眉页脚等 {sum(e['removed'].values()) - shots} 处（留底在 removed.jsonl）")
+    if shots:
+        print(f"{shots} 张软件截图里的字没有入库（所在的页有正文，截图多是按钮和演示数据）；要入库加 --image-text all --force")
     for w in extract_warnings(info):
         print("注意：" + w)
     print(f"下一步：doc-ingest outline {d}")
 
 
 def extract_warnings(info):
-    e, out = info["extract"], []
+    e = info["extract"]
+    out = list(e.get("warnings") or [])
     if e["sparse_pages"] and "." + info["file"]["type"] in SLIDE_EXT:
-        out.append(f"第 {compact(e['sparse_pages'])} 页除了标题几乎只有图片，图里的字没有转成文字，搜不到")
+        out.append(f"第 {compact(e['sparse_pages'])} 页除了标题几乎只有图片，图里也没认出文字，搜不到")
     elif e["sparse_pages"]:
         out.append(f"第 {compact(e['sparse_pages'])} 页几乎没有文字，可能是空白页、整页图片或漏提取")
     t = e.get("text_layer") or {}
@@ -1671,8 +1301,6 @@ def code_issues(text, names, ocr):
     """可能认错的代码。只标出来不自动改：改错了比不改更难发现"""
     out = []
     fences = re.findall(r"```[^\n]*\n(.*?)(?:\n```|$)", text, re.S)
-    if CODE_TEX.search(text):
-        out.append("代码被认成公式")
     if ocr:
         hits = [m.group(0).strip() or "·" for m in CONFUSED.finditer("\n".join(fences))]
         hits += [m.group(0) for m in re.finditer(r"(?<![\w.])0(?:R|PTIMIZE|RDER|FFSET)(?![a-z0-9])", re.sub(r"```.*?```", "", text, flags=re.S))]
@@ -1717,9 +1345,6 @@ def shape_issues(c, limit):
         why.append("过长")
     return why
 
-
-LOOP = re.compile(r"((?:\\\w+ ?)?\{ ?[^{}]{0,12}\}? ?)\1{9,}")  # 识别陷入重复：\small { \small { \small { …
-
 SHAPE = {"只有标题", "结尾没说完", "结尾没有句号", "从句子中间开始", "开头依赖上文", "过长"}
 
 
@@ -1735,18 +1360,17 @@ def run_check(d, info, content, chunks):
     if gaps:
         review.append("条款编号不连续：" + "；".join(gaps[:5]) + (f" 等 {len(gaps)} 处" if len(gaps) > 5 else ""))
     # 有文字层的 PDF 里也会有图片形式的代码，同样是 OCR 出来的
-    ocr = info["extract"]["engine"].startswith("mineru") and (info["file"]["type"] == "pdf" or info["extract"].get("mode") == "ocr")
+    ocr = info["extract"].get("ocr", False)
     names = split_names(content)
     sus = {c["id"]: suspicious(c, limit, names, ocr) for c in chunks}
     if "." + info["file"]["type"] in SLIDE_EXT:  # PPT 的要点本来就没有句号
         sus = {k: [x for x in v if x != "结尾没有句号"] for k, v in sus.items()}
     sus = {k: v for k, v in sus.items() if v}
-    flags = {b["start"]: b["flag"] for b in read_jsonl(d / "blocks.jsonl") if b.get("flag")}
+    low = [(b["start"], x) for b in read_jsonl(d / "blocks.jsonl") for x in b.get("low", ())]
     for c in chunks:
-        if any(c["start"] <= x < c["end"] and v == "公式还原" for x, v in flags.items()):
-            sus.setdefault(c["id"], []).insert(0, "代码由公式还原")
-        if LOOP.search(c["text"]):
-            sus.setdefault(c["id"], []).insert(0, "代码或公式识别成了乱码")
+        got = [x for at, x in low if c["start"] <= at < c["end"] and x in c["text"]]
+        if got:
+            sus.setdefault(c["id"], []).insert(0, "识别把握低：" + "、".join(clip(x, 16) for x in got[:3]))
     shape = [k for k, v in sus.items() if any(x in SHAPE for x in v)]
     if len(shape) > max(2, 0.2 * len(chunks)):
         review.append(f"断句可疑的段占 {len(shape) / len(chunks):.0%}，分段规则可能不合适，调整参数重新 split")
@@ -1754,6 +1378,9 @@ def run_check(d, info, content, chunks):
     code = [k for k, v in sus.items() if any(x.startswith(("代码", "可能认错")) for x in v)]
     if code:
         review.append(f"代码可能有错，对照原文件核对这些段：{compact(code)}")
+    faint = [k for k, v in sus.items() if v[0].startswith("识别把握低")]
+    if faint:
+        review.append(f"有些字识别把握低，对照原文件核对这些段：{compact(faint)}")
     pics = [k for k, v in sus.items() if "引出的内容只有图片" in v]
     if pics:
         review.append(f"引出的内容只有图片，没有转成文字，搜不到，涉及这些段：{compact(pics)}")
@@ -1850,8 +1477,8 @@ def main():
     p.add_argument("-o", "--out", help="结果目录，默认 <文件名>.ingest")
     p.add_argument("--pages", default="", help="只处理 PDF 的某些页，如 1-20 或 1-5,8")
     p.add_argument("--ocr", choices=["auto", "ocr", "txt"], default="auto", help="ocr：强制 OCR（文字层是乱码时）")
-    p.add_argument("--wait", type=int, default=240, help="最多等多少秒，没完成时退出码 3，再运行一次接着等")
-    p.add_argument("--batch", type=int, default=24, help="PDF 超过多少页就分批处理，默认 24，0 表示不分批")
+    p.add_argument("--image-text", choices=["auto", "all"], default="auto", help="PPT 里软件截图的文字：auto 所在页有正文就不入库，all 都入库")
+    p.add_argument("--wait", type=int, default=240, help="最多处理多少秒，没完成时退出码 3，再运行一次接着做")
     p.add_argument("--force", action="store_true", help="文件没变也重新提取")
     p.set_defaults(f=cmd_extract)
     p = sub.add_parser("outline", help="看目录和抽样")

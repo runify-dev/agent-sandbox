@@ -1,20 +1,17 @@
-"""doc-ingest 的自测，在当前目录里写临时文件。由 test.sh 调用"""
-import http.server
-import io
+"""doc-ingest 的自测，在当前目录里现场生成各种文件再提取，会真的运行 OCR。由 test.sh 调用"""
 import json
 import os
 import re
 import subprocess
 import sys
-import threading
 import zipfile
 from pathlib import Path
-
-import pypdf
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.dont_write_bytecode = True
 import doc_ingest as D  # noqa: E402
+import parse_office  # noqa: E402
+import parse_pdf  # noqa: E402
 
 TOOL = Path(__file__).with_name("doc_ingest.py")
 
@@ -27,141 +24,20 @@ def block(t, s, **k):
     return {"type": t, "content": txt(s), **k}
 
 
-TABLE = ("<table><tr><td rowspan=2>区域</td><td rowspan=2>城市</td><td colspan=2>销售额</td></tr><tr><td>一季度</td><td>二季度</td></tr>"
-         "<tr><td rowspan=2>华东区</td><td>上海</td><td>1,286.50</td><td><eq>1 9 . 7 5 \\pm 1 0 . 8</eq></td></tr>"
-         "<tr><td>杭州</td><td>873.20</td><td>a|b</td></tr></table>")
-MIDDLE = {
-    "metadata": {"producer": {"version": "test"}}, "extensions": {"mineru": {"parse_mode": "ocr"}},
-    "pages": [
-        {"page_idx": 0, "blocks": [
-            block("header", "内部资料"), block("doc_title", "差旅费用管理办法", level=1),
-            block("paragraph_title", "第一章 总则", level=2),
-            block("text", "第一条 为规范差旅费用管理，制定本办法。"),
-            block("text", "第二条 本办法适用于全体员工，外聘顾问的差旅费用按合"),
-            block("page_footnote", "脚注：本办法经总经理办公会审议。"), block("page_number", "1")]},
-        {"page_idx": 1, "blocks": [
-            block("text", "同约定执行。", continues_prev=True),
-            block("paragraph_title", "第二章 标准", level=2),
-            {"type": "text", "content": txt("第四条 不良反应率为") + [{"type": "equation_inline", "content": "1 1 . 2 \\% . ^ { [ 2 7 ] }"}]
-             + txt("，公式") + [{"type": "equation_inline", "content": "\\frac{a}{b}"}] + txt("保留。")},
-            block("paragraph_title", "表1", level=2),
-            {"type": "table", "content": [{"type": "table_body", "content": TABLE}]},
-            {"type": "image", "content": [{"type": "image_body", "image_path": "images/x.webp", "content": ""},
-                                          {"type": "image_caption", "content": txt("图1 流程图")}]},
-            block("paragraph_title", "参考文献", level=2), block("ref_text", "[1] 某文献。")]},
-    ]}
-
-
-def long_page(k, total):
-    """分批测试用：每批的第 k 页。每批第一页都把章标题认成文档标题，最后一页的段落没写完"""
-    head = [block("doc_title", f"标题{k}", level=1)] if k == 0 else []
-    tail = "这一页最后一段没有写完，要接到下一页，凑够二十个字的长度" if k == total - 1 else "这一段写完了。"
-    return {"page_idx": k, "blocks": [block("text", "接着上一页的内容。")] + head + [
-        {"type": "image", "content": [{"type": "image_body", "image_path": f"images/page_{k}_image_1.webp", "content": ""}]},
-        block("text", tail)]}
-
-
-class Batch(http.server.BaseHTTPRequestHandler):
-    """分批测试的假服务：按收到的 PDF 页数返回结果"""
-    tasks, lose, hold = {}, set(), set()
-
-    log_message = lambda self, *a: None
-
-    def reply(self, body, code=200):
-        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
-
-    def do_POST(self):
-        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert req["page_range"] == "", "已经切成小份，不应该再传页码"
-        t = f"t{len(self.tasks) + 1}"
-        self.tasks[t] = 0
-        self.reply({"task_id": t, "status": "waiting-file", "files": [{"upload": {"url": f"http://x/v1/up/{t}", "headers": {}}}]})
-
-    def do_PUT(self):
-        t = self.path.rsplit("/", 1)[1]
-        self.tasks[t] = len(pypdf.PdfReader(io.BytesIO(self.rfile.read(int(self.headers["Content-Length"])))).pages)
-        self.reply({})
-
-    def do_GET(self):
-        t = self.path.split("/")[3]
-        if t in self.lose:  # 服务重启后任务丢失
-            return self.reply({"error": {"message": "not found"}}, 404)
-        if self.path.endswith("/content"):
-            n, buf = self.tasks[t], io.BytesIO()
-            with zipfile.ZipFile(buf, "w") as z:
-                z.writestr("middle_json.json", json.dumps({"metadata": {"producer": {}}, "extensions": {"mineru": {"parse_mode": "ocr"}},
-                                                           "pages": [long_page(k, n) for k in range(n)]}))
-                for k in range(n):
-                    z.writestr(f"images/page_{k}_image_1.webp", b"img")
-            return self.reply(buf.getvalue())
-        st = "running" if t in self.hold else "completed"
-        self.reply({"task_id": t, "status": st, "files": [{"status": st, "result_url": f"http://x/v1/files/{t}/content"}]})
-
-
-def test_batches():
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Batch)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    env = {"DOC_PARSE_URL": f"http://127.0.0.1:{srv.server_port}"}
-    w = pypdf.PdfWriter()
-    for _ in range(40):
-        w.add_blank_page(200, 200)
-    w.write("long.pdf")
-    # 第 5-34 页共 30 页，每批 10 页。第二批停在处理中：退出码 3，第一批不重做
-    args = ("extract", "long.pdf", "--pages", "5-34", "--batch", "12")
-    Batch.hold = {"t2"}
-    assert "已完成 1/3 批" in run(*args, "--wait", 2, code=3, **env)
-    # 服务重启，第二批的任务丢了：只重新提交这一批
-    Batch.hold, Batch.lose = set(), {"t2"}
-    run(*args, **env)
-    assert [Batch.tasks[t] for t in ("t1", "t2", "t3", "t4")] == [10, 10, 10, 10] and len(Batch.tasks) == 4, Batch.tasks
-    d = Path("long.pdf.ingest")
-    c = (d / "content.md").read_text(encoding="utf-8")
-    assert re.findall(r"!\[\]\(images/p(\d+)_", c) == [str(i) for i in range(5, 35)], "图片名要用原文件的页码"
-    assert len(list((d / "images").iterdir())) == 30 and not (d / "parts").exists() and not (d / "task.json").exists()
-    assert c.count("长度接着上一页的内容。") == 2, "批次交界处的段落没有接上"
-    assert len(re.findall(r"^## 标题0$", c, re.M)) == 3, "第 3 页以后的标题不能当成文档标题"
-    run("split", d)
-    assert info(d)["result"]["coverage_ok"] and chunks(d)[-1]["pages"][1] == 34
-    # 分批规则：不超过上限不分；最后一批太小就并掉
-    sizes = lambda n, size: [len(x) for x in D.plan_batches(Path("long.pdf"), f"1-{n}", size) if x]
-    assert sizes(24, 24) == [] and sizes(26, 24) == [26] and sizes(40, 12) == [10] * 4 and sizes(40, 0) == []
-    assert D.parse_pages("1-3,7", 9) == [1, 2, 3, 7] and D.parse_pages("8-12", 9) is None
-
-
 def code(s):
-    return {"type": "code", "content": [{"type": "code_body", "content": s}]}
+    return {"type": "code", "content": s}
 
 
 def test_code():
-    # 被认成公式的代码：没有文字层就尽量还原并标记；认不出来的保留原样，也要报出来
-    tex = r"\mathsf { S E L E C T } ^ { * } \mathsf { F R O M } \mathsf { p a y } \mathsf { W H E R E } \mathsf { s t a f f } _ { \_ } \mathsf { i d } = 2"
-    assert D.tex_to_code(tex) == "SELECT * FROM pay WHERE staff_id = 2", D.tex_to_code(tex)
-    assert D.tex_to_code(r"\frac { a } { b } + \texttt { x } \texttt { y } \texttt { z }") is None
-
-    # 有文字层就取原文，并补上识别框之间漏掉的行
-    class Layer:
-        def get(self, page, box):
-            return "mysql> SELECT a_b\n    -> FROM t;" if box[1] < 0.2 and box[3] > 0.45 else ""
-    page = {"page_idx": 0, "blocks": [
-        block("text", "查询如下：", bbox=[0.1, 0.05, 0.9, 0.1]),
-        {"type": "equation", "content": r"\tt m y s q l > S E L E C T", "bbox": [0.1, 0.15, 0.9, 0.2]},
-        block("text", "后面的正文。", bbox=[0.1, 0.5, 0.9, 0.6])]}
-    b = D.from_middle({"pages": [page]}, None, Layer(), True)[0]
-    assert b[1]["type"] == "code" and "SELECT a_b\n    -> FROM t;" in b[1]["text"], b
-
     # 跨页的语句、命令和它的输出接在一起；引导句不当标题；页边码和表格边框去掉
     long_sql = "CREATE TABLE t (\n" + "".join(f"  col_{i} varchar(64) NOT NULL,\n" for i in range(60))
     margin = {"bbox": [0.9, 0.3, 0.95, 0.32]}
-    mid = {"pages": [
+    pages = [
         {"page_idx": 9, "blocks": [block("paragraph_title", "1.1 建表", level=2), block("paragraph_title", "以下面的语句为例：", level=2),
                                    code(long_sql), block("text", "162", **margin)]},
         {"page_idx": 10, "blocks": [code("  KEY (col 1)\n) ENGINE=InnoDB"), block("text", "164", **margin), block("text", "163 说明文字，0R 是认错的。"),
-                                    code("mysq1> SELECT 5o;\n+----+\n十----十"), code("| 50 |")]}]}
-    blocks, removed, _ = D.from_middle(mid, None, None, True)
+                                    code("mysq1> SELECT 5o;\n+----+\n十----十"), code("| 50 |")]}]
+    blocks, removed, _ = D.from_pages(pages, True)
     kinds = [x["type"] for x in blocks]
     assert kinds == ["heading", "text", "code", "text", "code"], kinds
     assert blocks[2]["text"].count("```") == 2 and blocks[2]["page"] == [10, 11]
@@ -193,10 +69,10 @@ def test_code():
     def h(s):
         return block("paragraph_title", s, level=2)
     m1, m2 = ({"bbox": [0.9, y, 0.95, y + 0.02]} for y in (0.2, 0.4))
-    blocks, _, _ = D.from_middle({"pages": [{"page_idx": 9, "blocks": [
+    blocks, _, _ = D.from_pages([{"page_idx": 9, "blocks": [
         h("5.5 维护"), block("text", "160", **m1), block("text", "161", **m2), h("161 5.5.3 减少碎片"), block("text", "正文。"), h("行碎片"),
         block("text", "正文。"), h("mysql> ALTER TABLE t;"), h("这是一整句话，不是标题。"), h("5.6 总结"), block("text", "正文。"),
-        h("查询优化"), h("6.1 为什么慢"), block("text", "正文。"), h("参考文献"), block("text", "甲。")]}]}, None, None, True)
+        h("查询优化"), h("6.1 为什么慢"), block("text", "正文。"), h("参考文献"), block("text", "甲。")]}], True)
     d = Path("head.ingest")
     d.mkdir()
     D.write_content(d, blocks)
@@ -230,13 +106,6 @@ def test_code():
     text = "".join(c["text"] for c in D.build_chunks(content, rows, p)[0])
     assert "ab tool" not in text and "作者。" in text, text
     assert D.mark_chapters([hd("索引", 12), t("正文。", 13)], noise[2:])[0]["text"] == "索引", "讲索引的章节不能当成书末索引"
-    assert D.LOOP.search(r"\small { " * 12) and not D.LOOP.search(r"\frac { a } { b } \mathsf { x } \mathsf { y }")
-
-    # 表格：1 000 000 被拆成两列、第一行数据接在表头后面
-    assert D.clean_grid(["行数", "", "秒"], [["1 000", "000", "137"], ["3 000", "000", "180"]]) == (["行数", "秒"], [["1 000 000", "137"], ["3 000 000", "180"]])
-    assert D.clean_grid(["名", "数", "", ""], [["名", "数", "a", "1"], ["b", "2", "", ""]]) == (["名", "数"], [["a", "1"], ["b", "2"]])
-    keep = (["姓名", "", "电话"], [["张三", "123", "456"]])
-    assert D.clean_grid(*keep) == keep, "普通表格不能动"
 
 
 def test_slides():
@@ -271,7 +140,6 @@ def test_slides():
     def b(page, text, kind="text", images=()):
         return {"type": kind, "level": 1 if kind == "heading" else None, "text": text, "images": list(images), "page": [page, page]}
     pic = "![](images/p6_1.png)"
-    assert D.AUTO_ALT.sub("", pic + "\n\n图形用户界面, 表格\n\nAI 生成的内容可能不正确。") == pic
     same = [b(p, "目录", "text") for p in (2,)] + [b(2, "产品介绍"), b(2, "客户案例和更多内容")]
     again = [b(7, "目录"), b(7, "产品介绍"), b(7, "客户案例和更多内容")]
     long = "这是一句足够长的正文，用来把这一页撑到上限附近。"
@@ -301,50 +169,220 @@ def test_slides():
     assert D.picture_pages(content, rows) == [6]
 
 
-class Fake(http.server.BaseHTTPRequestHandler):
-    status, uploaded, created = "completed", b"", 0
+def font(size):
+    from PIL import ImageFont
+    path = subprocess.run(["fc-match", "-f", "%{file}", "sans:lang=zh-cn"], capture_output=True, text=True).stdout
+    return ImageFont.truetype(path, size)
 
-    def log_message(self, *a):
-        pass
 
-    def reply(self, body, code=200):
-        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+def draw_page():
+    """画一页「扫描件」：双栏正文、有合并单元格的表格、页眉页码。返回图片"""
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (1240, 1754), "white")
+    g = ImageDraw.Draw(im)
 
-    def body(self):
-        return self.rfile.read(int(self.headers.get("Content-Length", 0)))
+    def put(x, y, t, size=26, w=0):
+        g.text((x, y), t, "black", font(size), stroke_width=w)
+    put(500, 60, "内部资料", 20)
+    put(380, 130, "差旅费用管理办法", 52, 1)
+    left = ["第一条 为规范公司差旅费用管理，合理控", "制成本，结合公司实际情况，制定本办法，", "请各部门遵照执行。",
+            "第二条 本办法适用于总部和各分公司的全", "体员工，外聘顾问的差旅费用按照合同的约", "定执行。"]
+    right = ["第三条 单程超过1200公里的，可以乘坐飞", "机经济舱，其他情况应当优先选择高铁二等", "座出行。",
+             "第四条 住宿费在限额以内据实报销，一线", "城市每晚不超过650元，其他地区每晚不超", "过350元。"]
+    for i, (a, b) in enumerate(zip(left, right)):
+        put(100, 280 + i * 48, a)
+        put(660, 280 + i * 48, b)
+    xs, ys = [100, 380, 660, 940, 1140], [700, 770, 840, 910]
+    for y in ys:
+        g.line((xs[0] if y != 840 else xs[1], y, xs[-1], y), "black", 3)
+    for x in xs:
+        g.line((x, ys[0], x, ys[-1]), "black", 3)
+    for i, row in enumerate([["区域", "城市", "一季度", "二季度"], ["", "上海", "1286.50", "1402.75"], ["", "杭州", "873.20", "815.60"]]):
+        for x, t in zip(xs, row):
+            put(x + 30, ys[i] + 20, t)
+    put(130, 820, "华东区")
+    put(600, 1680, "7", 22)
+    return im
 
-    def do_POST(self):
-        name = json.loads(self.body())["files"][0]["file_name"]
-        assert name == "document.pdf", name  # 不把用户的文件名传给服务
-        Fake.created += 1
-        self.reply({"task_id": "t1", "status": "waiting-file", "files": [
-            {"file_id": "f1", "file_name": name, "status": "waiting-file",
-             "upload": {"url": "http://unreachable.invalid/v1/tasks/t1/uploads/f1", "headers": {}, "expires_at": 0}}]})
 
-    def do_PUT(self):
-        Fake.uploaded = self.body()
-        self.reply({"task_id": "t1", "file_id": "f1", "status": "pending"})
+def test_scan():
+    im = draw_page()
+    im.save("scan.png")
+    im.save("scan.pdf", resolution=150)
+    for f in ("scan.png", "scan.pdf"):
+        out = run("extract", f)
+        assert "制定本办法" not in out, "提取时把正文打印出来了"
+        d = f + ".ingest"
+        c = Path(d, "content.md").read_text(encoding="utf-8")
+        flat = re.sub(r"\s", "", c)
+        assert re.search(r"^# 差旅费用管理办法", c, re.M), c
+        assert "结合公司实际情况，制定本办法，请各部门遵照执行。" in flat and flat.index("第二条") < flat.index("第三条"), "双栏的顺序不对：" + c
+        assert "| 华东区 | 上海 | 1286.50 | 1402.75 |" in c and "| 华东区 | 杭州 | 873.20 | 815.60 |" in c, "表格不对：" + c
+        assert info(d)["extract"]["mode"] == "ocr" and not Path(d, "parts").exists() and not Path(d, "task.json").exists()
+        run("split", d)
+        assert info(d)["result"]["coverage_ok"]
+    # 没跑完：退出码 3；再运行接着做，做过的页不重做
+    im.save("two.pdf", resolution=150, save_all=True, append_images=[im.rotate(2, fillcolor="white")])
+    assert "已处理 0/2 页" in run("extract", "two.pdf", "--wait", -1, code=3)
+    parts = Path("two.pdf.ingest", "parts")
+    parts.joinpath("1.json").write_text(json.dumps({"kind": "ocr", "aspect": 1.4, "tables": [], "figs": [], "lines": [
+        {"b": [0.1, 0.3, 0.9, 0.32], "t": "这一页已经处理过。", "s": 0.015, "c": 0.5}]}), encoding="utf-8")
+    run("extract", "two.pdf")
+    c = Path("two.pdf.ingest", "content.md").read_text(encoding="utf-8")
+    assert "这一页已经处理过。" in c and c.count("差旅费用管理办法") == 1, "已经完成的页又做了一遍"
+    assert "| 华东区 | 杭州 | 873.20 | 815.60 |" in c, "歪着扫的页没有转正：" + c
+    assert "识别把握低" in run("split", "two.pdf.ingest") and info("two.pdf.ingest")["status"] == "needs_review"
 
-    def do_GET(self):
-        if self.path.endswith("/content"):
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w") as z:
-                z.writestr("middle_json.json", json.dumps(MIDDLE))
-                z.writestr("images/x.webp", b"img")
-                z.writestr("../evil/images/y.webp", b"img")
-            return self.reply(buf.getvalue())
-        self.reply({"task_id": "t1", "status": Fake.status, "files": [
-            {"file_id": "f1", "file_name": "document.pdf", "status": Fake.status, "parse": {"tier": "basic", "parser_version": "test"},
-             "result_url": "http://unreachable.invalid/v1/files/f1/content"}]})
+
+def test_pdf():
+    """有文字层的 PDF：直接取原文，去掉页眉页脚，认出标题、代码缩进、跨页段落和表格"""
+    from weasyprint import HTML
+    page = "<p>这是一段用来占位置的正文，说明这一节要讲的内容，长度要超过一行，这样才能看出换行以后有没有正确接起来。</p>"
+    HTML(string="""<style>@page{size:A5;margin:2cm;@top-center{content:"内部培训教材";font-size:8pt}@bottom-center{content:counter(page);font-size:8pt}}
+      body{font:10pt sans-serif}pre{font-family:monospace;font-size:8pt}td,th{border:1px solid;padding:3px}</style><h1>数据库手册</h1><h2>1.1 建表</h2>""" + page * 9
+      + "<pre>CREATE TABLE t (\n  col_1 int NOT NULL,\n  KEY(col_1)\n);</pre><h2>1.2 对比</h2>" + page * 5
+      + "<table><tr><th>名称</th><th>数量</th><th>单价</th></tr><tr><td>甲</td><td>10</td><td>2.50</td></tr><tr><td>乙</td><td>20</td><td>3.75</td></tr></table>" + page * 6).write_pdf("text.pdf")
+    run("extract", "text.pdf")
+    d = "text.pdf.ingest"
+    c, i = Path(d, "content.md").read_text(encoding="utf-8"), info(d)
+    assert re.findall(r"^#+ .*", c, re.M) == ["# 数据库手册", "## 1.1 建表", "## 1.2 对比"], re.findall(r"^#+ .*", c, re.M)
+    assert "```\nCREATE TABLE t (\n  col_1 int NOT NULL,\n  KEY(col_1)\n);\n```" in c, c
+    assert "| 名称 | 数量 | 单价 |\n| --- | --- | --- |\n| 甲 | 10 | 2.50 |" in c, c
+    assert c.count("有没有正确接起来。") == 20 and "内部培训教材" not in c, "段落没有接好，或页眉没去掉"
+    assert i["extract"]["mode"] == "txt" and i["file"]["pages"] >= 2 and i["extract"]["text_layer"]["number_recall"] == 1, i
+    assert "共" in run("extract", "text.pdf", "--pages", "90-95", "--force", code=1)
+    run("extract", "text.pdf", "--pages", "2", "-o", "part.ingest")
+    assert {b["page"][0] for b in D.read_jsonl(Path("part.ingest/blocks.jsonl"))} == {2}
+
+
+def test_office():
+    from docx import Document
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import nsdecls, qn
+    import openpyxl
+    assert [parse_office.cn_num(n) for n in (1, 10, 11, 20, 21, 101, 110, 115)] == ["一", "十", "十一", "二十", "二十一", "一百零一", "一百一十", "一百一十五"]
+    # Word：自动编号、修订、图中文字
+    doc = Document()
+    num = doc.part.numbering_part._element
+    num.insert(0, parse_xml(f'<w:abstractNum {nsdecls("w")} w:abstractNumId="90"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="chineseCounting"/>'
+                            '<w:lvlText w:val="第%1条"/></w:lvl></w:abstractNum>'))
+    num.append(parse_xml(f'<w:num {nsdecls("w")} w:numId="90"><w:abstractNumId w:val="90"/></w:num>'))
+    for t in ("为规范管理，制定本办法。", "本办法适用于全体员工。"):
+        q = doc.add_paragraph(t)._p.get_or_add_pPr()
+        q.append(parse_xml(f'<w:numPr {nsdecls("w")}><w:ilvl w:val="0"/><w:numId w:val="90"/></w:numPr>'))
+    q = doc.add_paragraph("保留的字")
+    gone = OxmlElement("w:del")
+    run_ = OxmlElement("w:r")
+    text = OxmlElement("w:delText")
+    text.text = "删掉的字"
+    run_.append(text)
+    gone.append(run_)
+    q._p.append(gone)
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (700, 200), "white")
+    ImageDraw.Draw(im).text((40, 70), "审批流程示意图", "black", font(48))
+    im.save("pic.png")
+    doc.add_picture("pic.png")
+    doc.save("num.docx")
+    run("extract", "num.docx")
+    c = Path("num.docx.ingest/content.md").read_text(encoding="utf-8")
+    assert "第一条 为规范管理" in c and "第二条 本办法适用" in c, "自动编号丢了：" + c
+    assert "保留的字" in c and "删掉的字" not in c and "图中文字：审批流程示意图" in c, c
+    # Excel：表名、合并单元格、百分比、日期、没有计算结果的公式
+    import datetime
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "销售"
+    for row in (["区域", "城市", "占比", "日期"], ["华东", "上海", 0.125, datetime.date(2026, 3, 1)], [None, "杭州", 0.5, datetime.date(2026, 3, 2)], [], ["备注：未经审计"]):
+        ws.append(row)
+    ws.merge_cells("A2:A3")
+    for x in ("C2", "C3"):
+        ws[x].number_format = "0.0%"
+    ws2 = wb.create_sheet("合计")
+    ws2.append(["项目", "金额"])
+    ws2.append(["总计", "=1+1"])
+    wb.save("s.xlsx")
+    assert "工作表 合计" in run("extract", "s.xlsx")
+    c = Path("s.xlsx.ingest/content.md").read_text(encoding="utf-8")
+    assert "## 销售" in c and "| 华东 | 上海 | 12.5% | 2026-03-01 |\n| 华东 | 杭州 | 50.0% | 2026-03-02 |" in c and "\n\n备注：未经审计" in c, c
+    # 网页、EPUB
+    page = "<html><body><nav>导航</nav><h1>指南</h1><p>第一段<b>加粗</b>。</p><ul><li>甲<ul><li>乙</li></ul></li></ul><table><tr><th>名</th><th>值</th></tr><tr><td>a</td><td>1</td></tr></table><img src='../../etc/passwd'></body></html>"
+    Path("w.html").write_text(page, encoding="utf-8")
+    with zipfile.ZipFile("w.epub", "w") as z:
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="O/c.opf"/></rootfiles></container>')
+        z.writestr("O/c.opf", '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>')
+        z.writestr("O/a.xhtml", page)
+    for f in ("w.html", "w.epub"):
+        run("extract", f)
+        c = Path(f + ".ingest/content.md").read_text(encoding="utf-8")
+        assert c == "# 指南\n\n第一段加粗。\n\n- 甲\n  - 乙\n\n| 名 | 值 |\n| --- | --- |\n| a | 1 |", c
+    # 老格式要转换；损坏的文件说清楚
+    subprocess.run(["soffice", "--headless", "-env:UserInstallation=file://" + os.getcwd() + "/lo", "--convert-to", "doc", "num.docx"], capture_output=True, timeout=120)
+    run("extract", "num.doc")
+    assert "第一条 为规范管理" in Path("num.doc.ingest/content.md").read_text(encoding="utf-8")
+    Path("bad.docx").write_bytes(b"not a zip")
+    assert "打不开" in run("extract", "bad.docx", code=1)
+
+
+def test_logo_title():
+    """标题旁边的 logo 里有名字，并进标题；整页是图的页用图里最大的字当标题"""
+    from PIL import Image, ImageDraw
+    from pptx import Presentation
+    from pptx.util import Pt
+    for name, size, text, px in (("logo.png", (400, 120), "星河银行", 80), ("full.png", (1200, 675), "年度数据总览", 90)):
+        im = Image.new("RGB", size, "white")
+        g = ImageDraw.Draw(im)
+        g.text((20, 10), text, "black", font(px))
+        if name == "full.png":
+            for i, t in enumerate(("客户数量", "员工人数", "分支机构", "累计下载", "营业收入")):
+                g.text((60 + 220 * i, 400), t, "black", font(30))
+        im.save(name)
+    deck = Presentation()
+    W, H = deck.slide_width, deck.slide_height
+    s = deck.slides.add_slide(deck.slide_layouts[6])
+    s.shapes.add_picture("logo.png", int(W * 0.1), int(H * 0.05), int(W * 0.2), int(H * 0.08))
+    for y, t, z in ((0.05, "客户背景", 32), (0.4, "这家银行有很多分支机构。", 18)):
+        box = s.shapes.add_textbox(int(W * 0.31), int(H * y), int(W * 0.3), int(H * 0.08))
+        box.text_frame.text = t
+        box.text_frame.paragraphs[0].runs[0].font.size = Pt(z)
+    s = deck.slides.add_slide(deck.slide_layouts[6])
+    s.shapes.add_picture("full.png", 0, 0, W, H)
+    deck.save("logo.pptx")
+    assert "第 2 页整页是图片" in run("extract", "logo.pptx")
+    c = Path("logo.pptx.ingest/content.md").read_text(encoding="utf-8")
+    assert re.findall(r"^#+ (.*)", c, re.M) == ["星河银行 客户背景", "年度数据总览"], c
+
+
+def test_picture_order():
+    """PPT 并排的几块各自读完再读下一块"""
+    items = [(0.1, 0.1, 0.9, 0.2, "题"), (0.1, 0.3, 0.4, 0.4, "左1"), (0.6, 0.3, 0.9, 0.4, "右1"), (0.1, 0.45, 0.4, 0.8, "左2"), (0.6, 0.5, 0.9, 0.8, "右2")]
+    assert [i[4] for i in parse_office.reading_order(items)] == ["题", "左1", "左2", "右1", "右2"]
+    # 中间的装饰图挡住了两栏之间的空白，也要按栏读
+    pic = {"type": "image"}
+    items = [(0.1, 0.1, 0.3, 0.2, "甲"), (0.6, 0.1, 0.9, 0.2, "乙"), (0.1, 0.25, 0.45, 0.5, "甲的要点"), (0.4, 0.15, 0.65, 0.7, pic), (0.6, 0.25, 0.9, 0.5, "乙的要点")]
+    assert [i[4] for i in parse_office.reading_order(items) if i[4] is not pic] == ["甲", "甲的要点", "乙", "乙的要点"]
+
+    def seg(t, x, y, w=0.1):
+        return {"t": t, "b": [x, y, x + w, y + 0.03]}
+    # 图中文字：刻度去掉；表格按行读，重复的值保留；界面截图去掉按钮
+    axis = [seg(t, 0.0, 0.1 + i * 0.1) for i, t in enumerate(("300-", "200-", "100-", "0"))]
+    assert parse_pdf.picture_text(axis + [seg("销售额趋势", 0.4, 0.02)]) == "销售额趋势"
+    assert len(parse_pdf.ticks([seg(t, 0, i / 9) for i, t in enumerate(("2021", "2022", "2023", "2024"))])) == 0, "年份不是刻度"
+    table = [seg(t, x, y) for y, r in ((0.1, ("编号", "库存", "状态")), (0.2, ("C1", "3050", "正常")), (0.3, ("C2", "2100", "正常"))) for x, t in zip((0, 0.4, 0.8), r)]
+    assert parse_pdf.picture_text(table) == "编号 库存 状态 C1 3050 正常 C2 2100 正常"
+    shot = [seg("保存", 0.1, 0.9), seg("取消", 0.3, 0.9), seg("规则名称", 0.1, 0.1)]
+    assert parse_pdf.is_screenshot(shot) and parse_pdf.picture_text(shot) == "规则名称"
+    # 截图所在的页有正文就不入库，只留底；没有正文的页保留
+    for body, kind in (("正文" * 40, "screenshot_text"), ("短", "image")):
+        page = {"blocks": [{"type": "text", "content": body}, {"type": "image", "content": [{"type": "image_body", "image_path": "images/x.png"}], "segs": list(shot)}]}
+        parse_office.add_captions([page], False)
+        assert page["blocks"][-1]["type"] == kind and "规则名称" in str(page["blocks"][-1]["content"]), page
+    assert parse_pdf.columns([[{"b": [0, 0, 0.2, 0]}, {"b": [0.5, 0, 0.7, 0]}]], 0.05) == [[0, 0.2], [0.5, 0.7]]
 
 
 def run(*a, code=0, **env):
     r = subprocess.run([sys.executable, str(TOOL), *map(str, a)], capture_output=True, text=True,
-                       env={**os.environ, "HTTP_PROXY": "http://127.0.0.1:1", **env})
+                       env={**os.environ, **env})
     out = r.stdout + r.stderr
     assert r.returncode == code, f"{a} 退出码 {r.returncode}，应为 {code}\n{out}"
     return out
@@ -359,34 +397,37 @@ def info(d):
 
 
 def main():
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    env = {"DOC_PARSE_URL": "", "SANDBOX_TCP_FORWARDS": f"x:1->searxng:8080,127.0.0.1:{srv.server_port}->mineru:8000"}
-    Path("a.pdf").write_bytes(b"%PDF-fake")
-
-    # 没跑完：退出码 3；再运行接着等，不重新提交
-    Fake.status = "running"
-    assert "接着做" in run("extract", "a.pdf", "--wait", 0, code=3, **env)
-    Fake.status = "completed"
-    out = run("extract", "a.pdf", **env)
-    assert Fake.created == 1 and Fake.uploaded == b"%PDF-fake"
+    from docx import Document
+    doc = Document()
+    doc.add_heading("差旅费用管理办法", 0)
+    doc.add_heading("第一章 总则", 1)
+    doc.add_paragraph("第一条 为规范差旅费用管理，制定本办法。")
+    doc.add_paragraph("第二条 本办法适用于全体员工，外聘顾问的差旅费用按合同约定执行。")
+    doc.add_heading("第二章 标准", 1)
+    doc.add_paragraph("第四条 标准见下表。")
+    t = doc.add_table(4, 4)
+    for r_, row in enumerate([["区域", "城市", "销售额", ""], ["", "", "一季度", "二季度"], ["华东区", "上海", "1,286.50", "a|b"], ["", "杭州", "873.20", "0"]]):
+        for c_, v in enumerate(row):
+            t.cell(r_, c_).text = v
+    for a, b in (((0, 0), (1, 0)), ((0, 1), (1, 1)), ((0, 2), (0, 3)), ((2, 0), (3, 0))):
+        t.cell(*a).merge(t.cell(*b))
+    doc.add_heading("参考文献", 1)
+    doc.add_paragraph("[1] 某文献。")
+    doc.sections[0].header.paragraphs[0].text = "内部资料"
+    doc.save("a.docx")
+    out = run("extract", "a.docx")
     assert "制定本办法" not in out, "提取时把正文打印出来了"
-    d = "a.pdf.ingest"
+    d = "a.docx.ingest"
     c = Path(d, "content.md").read_text(encoding="utf-8")
-    assert "按合同约定执行。" in c, "跨页的段落没有接上"
-    assert "11.2%.[27]" in c and "19.75±10.8" in c, "被拆开的数字没有还原"
-    assert "$\\frac{a}{b}$" in c, "真公式不应该改动"
     assert "| 区域 | 城市 | 销售额 / 一季度 | 销售额 / 二季度 |" in c, "多层表头不对"
-    assert "| 华东区 | 杭州 | 873.20 | a\\|b |" in c, "合并单元格没有展开"
-    assert "内部资料" not in c and "内部资料" in Path(d, "removed.jsonl").read_text(encoding="utf-8")
-    assert sorted(p.name for p in Path(d, "images").iterdir()) == ["x.webp", "y.webp"] and not Path("evil").exists()
-    assert "沿用上次" in run("extract", "a.pdf", **env)
+    assert "| 华东区 | 杭州 | 873.20 | 0 |" in c and "a\\|b" in c, "合并单元格没有展开"
+    assert "内部资料" not in c
+    assert "沿用上次" in run("extract", "a.docx")
 
     out = run("split", d)
     cs, inf = chunks(d), info(d)
     assert inf["result"]["coverage_ok"] and "第2条后面是第4条" in out and inf["status"] == "needs_review"
     assert all("某文献" not in x["text"] for x in cs), "参考文献应该默认排除"
-    assert any(x["heading_path"][-1] == "脚注" for x in cs)
     assert not any("第一条" in x["text"] and "第四条" in x["text"] for x in cs), "跨章合并了"
     assert any("某文献" in x["text"] for x in (run("split", d, "--exclude", ""), chunks(d))[1])
 
@@ -428,13 +469,15 @@ def main():
     assert [x["text"].count("```") for x in chunks("e.md.ingest")] == [2, 2] and info("e.md.ingest")["result"]["coverage_ok"]
     run("merge", "e.md.ingest", "1-2")
     assert chunks("e.md.ingest")[0]["text"] == whole
-    test_batches()
     test_code()
     test_slides()
+    test_picture_order()
+    test_logo_title()
+    test_office()
+    test_pdf()
+    test_scan()
 
     # 出错时说清楚原因
-    assert "没有配置文档提取服务" in run("extract", "a.pdf", "--force", code=1, DOC_PARSE_URL="", SANDBOX_TCP_FORWARDS="")
-    assert "连不上提取服务" in run("extract", "a.pdf", "--force", code=1, DOC_PARSE_URL="http://127.0.0.1:1")
     Path("d.zip").write_bytes(b"x")
     assert "不支持" in run("extract", "d.zip", code=1)
 

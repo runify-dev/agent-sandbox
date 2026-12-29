@@ -249,7 +249,7 @@ images = convert_from_path('scanned.pdf')
 text = ""
 for i, image in enumerate(images):
     text += f"Page {i+1}:\n"
-    text += pytesseract.image_to_string(image)
+    text += pytesseract.image_to_string(image, lang="chi_sim+eng")
     text += "\n\n"
 
 print(text)

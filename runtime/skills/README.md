@@ -46,7 +46,7 @@
 
 升级 HyperFrames：改 Dockerfile 里的版本号，读一遍新版 `references/` 里 SKILL.md 引用的几篇（`spec.md`、`motion.md`、`look.md`、`sound.md`、`review.md`）有没有改规则，确认关遥测和更新检查的环境变量（`DO_NOT_TRACK`、`HYPERFRAMES_NO_TELEMETRY`、`HYPERFRAMES_NO_UPDATE_CHECK`、`HYPERFRAMES_NO_AUTO_INSTALL`、`HYPERFRAMES_SKIP_SKILLS`）和 `render` 的参数（`--workers`、`--low-memory-mode`、`--quality`、`--start/--end`）还在，然后构建镜像跑 `promo-video/test.sh`（它会检查模板、截图验证着色器画出来了、渲染片尾 4 秒并审片）。
 
-`doc-ingest` 是 agent-sandbox 自己写的（SKILL.md、`run.sh`、`scripts/`、`test.sh`），没有上游。文档提取由单独的 MinerU 服务完成（[mineru/Dockerfile](../../mineru/Dockerfile)，没有改它的代码），许可证见项目 README 的「文档提取」；技能目录里不含 MinerU 的代码。
+`doc-ingest` 是 agent-sandbox 自己写的（SKILL.md、`run.sh`、`scripts/`、`test.sh`），没有上游。文档提取用镜像里的 LibreOffice、python-docx、python-pptx、openpyxl、poppler、pypdfium2 和 RapidOCR（Apache 2.0，模型随包自带），不依赖别的服务；技能目录里不含它们的代码。
 
 `web-research` 是 agent-sandbox 自己写的（SKILL.md、`test.sh`；两个命令的代码在 `runtime/webtools/`），没有上游。它用到的第三方组件：
 
