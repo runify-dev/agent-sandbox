@@ -38,6 +38,8 @@
 
 升级 flipbook：改 Dockerfile 里的版本号，读一遍新版的 `skills/flipbook/references/` 有没有改规则或命令（SKILL.md 里引用了 `story.md`、`rules.md`、`troubleshooting.md` 等），看 ffmpeg 兼容层还需不需要，然后构建镜像跑 `story-video/test.sh`（它会渲染模板作品、检查示例《三只小猪》）。
 
+`doc-ingest` 是 agent-sandbox 自己写的（SKILL.md、`run.sh`、`scripts/`、`test.sh`），没有上游。文档提取由单独的 MinerU 服务完成（[mineru/Dockerfile](../../mineru/Dockerfile)，没有改它的代码），许可证见项目 README 的「文档提取」；技能目录里不含 MinerU 的代码。
+
 `web-research` 是 agent-sandbox 自己写的（SKILL.md、`test.sh`；两个命令的代码在 `runtime/webtools/`），没有上游。它用到的第三方组件：
 
 - 网页抓取 crawl4ai：https://github.com/unclecode/crawl4ai ，PyPI 包 `crawl4ai` 0.9.6，Apache-2.0。装在镜像的系统 Python 里，复用 Playwright 的 Chromium（不跑 `crawl4ai-setup`）。`webfetch`（`runtime/webtools/webfetch.py`）只用它的 `AsyncWebCrawler`、`PruningContentFilter` 和 `DefaultMarkdownGenerator`

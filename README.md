@@ -496,7 +496,7 @@ def download_from_sandbox(scope: str, session: str | None, path: str, dest: str)
 | `SANDBOX_EGRESS_APPROVABLE` | 空 | 用户可以自己批准开通的范围，逗号分隔：`*`（任何网站）、`example.com`、`*.example.com`、IP（`203.0.113.10`）、CIDR（`203.0.113.0/24`）；为空时不能批准（见「网络授权」）。IP 和 CIDR 只匹配直接用 IP 访问的请求，不匹配域名解析出的 IP。格式不对时服务启动失败 |
 | `SANDBOX_EGRESS_GRANT_TTL` | `720h` | 网络授权的默认有效期 |
 | `SANDBOX_EGRESS_GRANT_MAX_TTL` | `720h` | 网络授权有效期上限 |
-| `SANDBOX_TCP_FORWARDS` | 空（compose 中为 `8888=searxng:8080`） | proxy 模式下的 TCP 转发，用于数据库等非 HTTP 协议，格式 `监听端口=目标主机:端口`，多条用逗号分隔，见下方「连接数据库」。compose 默认转发到网页搜索服务，自己配置时要把 `8888=searxng:8080` 一起写上，见「网页搜索」 |
+| `SANDBOX_TCP_FORWARDS` | 空（compose 中为 `8888=searxng:8080,8889=mineru:8000`） | proxy 模式下的 TCP 转发，用于数据库等非 HTTP 协议，格式 `监听端口=目标主机:端口`，多条用逗号分隔，见下方「连接数据库」。compose 默认转发到网页搜索服务，自己配置时要把 `8888=searxng:8080` 一起写上，见「网页搜索」 |
 | `SANDBOX_PIP_INDEX_URL` | 空 | 注入容器的 `PIP_INDEX_URL` |
 | `SANDBOX_NPM_REGISTRY` | 空 | 注入容器的 npm registry |
 | `SANDBOX_SECRET_KEY` | 空 | 加密 secret 环境变量的密钥，32 字节 base64（`openssl rand -base64 32`）。不配置时不能保存 secret；丢失或更换后已保存的 secret 无法解密，需要重新填写 |
@@ -570,7 +570,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 内置技能 web-research 的 `websearch` 命令不用任何搜索 API 的 key，而是调用和沙箱服务部署在一起的 [SearXNG](https://github.com/searxng/searxng)（AGPL-3.0，单独的容器，没有改它的代码）。SearXNG 汇总 bing、百度、搜狗、360、Google、DuckDuckGo 等搜索引擎的结果：
 
 - `docker-compose.yml` 里的 `searxng` 服务，配置在 [searxng/settings.yml](searxng/settings.yml)：启用哪些搜索引擎、每个引擎等多久。改完 `docker compose up -d searxng`
-- 不暴露端口，也不接入沙箱网络。沙箱通过 TCP 转发访问它：`SANDBOX_TCP_FORWARDS` 默认是 `8888=searxng:8080`，沙箱里就是 `http://sandbox-egress-proxy:8888`，`websearch` 从环境变量 `SANDBOX_TCP_FORWARDS` 里自动找到这个地址（也可以用 scope env 设 `SEARXNG_URL` 指向别的 SearXNG）
+- 不暴露端口，也不接入沙箱网络。沙箱通过 TCP 转发访问它：`SANDBOX_TCP_FORWARDS` 默认带 `8888=searxng:8080`，沙箱里就是 `http://sandbox-egress-proxy:8888`，`websearch` 从环境变量 `SANDBOX_TCP_FORWARDS` 里自动找到这个地址（也可以用 scope env 设 `SEARXNG_URL` 指向别的 SearXNG）
 - SearXNG 自己直接出网去请求搜索引擎，**不受沙箱白名单限制**；沙箱只能拿到搜索结果（标题、网址、摘要）
 - 搜到的网页要用 `webfetch` 打开，这一步走沙箱的白名单代理：网站不在白名单里会被拦下，`webfetch` 会报出原因，`exec` 的 `needs_user_action` 里也有。要让模型能读搜到的任意网页，需要放开白名单（`SANDBOX_EGRESS_ALLOWLIST=*`），或者用 `SANDBOX_EGRESS_APPROVABLE` 让用户逐个批准。注意 `webfetch` 用浏览器打开网页，网页附带的统计、广告脚本（常在别的域名上）被拦时也会进 `needs_user_action`，即使正文已经读到；白名单收得很紧时，业务后端不要把这些域名都弹给用户批准
 - 国内服务器上 Google、DuckDuckGo 等多半连不上，SearXNG 会在超时（`request_timeout`，默认 4 秒）后跳过它们，结果来自 bing、百度、搜狗、360；确定连不上的可以从 `settings.yml` 的 `keep_only` 里删掉，搜索会快一些
@@ -578,6 +578,20 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 - 生产环境由 `install.sh` 安装：`.env` 里 `COMPOSE_PROFILES=search` 时启动（默认打开），配置在 `/opt/agent-sandbox/searxng/settings.yml`。SearXNG 镜像不在本机时（Docker Hub 拉不下来）跳过它，沙箱服务照常启动。Docker Hub 拉取慢时用离线包（里面带了 SearXNG 镜像），或者在 `.env` 里设 `SEARXNG_IMAGE` 换成镜像站地址。服务器完全不能上网时 SearXNG 搜不到结果，可以把 `COMPOSE_PROFILES` 改成空
 
 `pip install` 会自动装到用户长期空间的 `/opt/user/.local`（根文件系统只读），这个 scope 下所有对话都能用。镜像里已预装常用的包，见 [runtime/requirements.txt](runtime/requirements.txt)。
+
+### 文档提取（MinerU）
+
+内置技能 doc-ingest 的 `extract` 调用和沙箱服务部署在一起的 [MinerU](https://github.com/opendatalab/MinerU)（单独的容器，没有改它的代码，只在启动时调整内存设置）识别版面、文字和表格。用的是 basic 档，**只用 CPU**，不需要 GPU，文档不出本机，遥测已关闭。
+
+- **默认不启动**，需要时：`docker compose --profile docparse up -d --build mineru`。国内构建加 `BUILD_PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/`；模型（约 0.4GB）默认从 ModelScope 下载，用 `MINERU_MODEL_SOURCE=huggingface` 换成 Hugging Face。镜像约 2GB
+- 资源：默认 4 核、6GB（`MINERU_CPUS`、`MINERU_MEMORY`）。实测 7 页双栏论文，扫描件约 40 秒，有文字层的 PDF 约 12 秒，内存峰值约 3.5GB，处理完回落到 2.5GB 左右（Apple M4 上的 Docker，x86 服务器会慢一些）。一次只处理一个任务，其余排队
+- 长 PDF 由 doc-ingest 在沙箱里切成每批 24 页，逐批上传，做完的批次会保存；服务重启或内存不足被杀掉后，只重做没完成的那一批。镜像里关掉了 ONNX Runtime 只增不减的内存池（[mineru/sitecustomize.py](mineru/sitecustomize.py)），并限制每次分析 8 页；默认配置下内存会随处理的文档越积越高，直到顶满上限
+- 不暴露端口，也不接入沙箱网络。沙箱通过 TCP 转发访问：`SANDBOX_TCP_FORWARDS` 默认带 `8889=mineru:8000`，**自己配过这个变量的要手动补上**
+- MinerU 的接口能按网址抓文件，所以它只接入没有出网路由的 `docparse` 网络，沙箱不能借它绕过白名单
+- 所有沙箱共用一个服务：任务编号是随机的，没有列出任务的接口；上传的文件和结果保留 1 小时。传给它的文件名统一是 `document.<扩展名>`
+- Markdown、TXT、CSV 不经过这个服务
+- 许可证：Apache 2.0 加附加条款。**对外提供在线服务时，要在界面或公开文档的显著位置标明使用了 MinerU**；合并月活超过 1 亿或月收入超过 2000 万美元要另外取得商业许可
+- `install.sh` 和离线包还没有包含这个服务
 
 ### 用户命令
 
@@ -601,6 +615,7 @@ psql -h sandbox-egress-proxy -p 5432 -U readonly mydb
 | [xlsx](runtime/skills/xlsx/SKILL.md) | 生成和修改 Excel：公式、格式、财务模型，用 LibreOffice 重算公式并报告错误 | openpyxl、pandas、markitdown、LibreOffice |
 | [pptx](runtime/skills/pptx/SKILL.md) | 生成和修改 PPT：主题、版式、图标、图表，套模板、增删幻灯片、缩略图 | npm `pptxgenjs`、`react-icons`、`sharp`、python-pptx |
 | [pdf](runtime/skills/pdf/SKILL.md) | 读取、合并、拆分、加密 PDF，reportlab 生成中文 PDF，填写表单，OCR | pypdf、pdfplumber、reportlab、qpdf、pdf-lib |
+| [doc-ingest](runtime/skills/doc-ingest/SKILL.md) | 文档入库：把 PDF、扫描件、图片、Word、PPT、Excel 提取成 Markdown，按标题切成知识库分段，逐字检查有没有漏；正文不进模型上下文，省 token | MinerU（compose 里的可选服务，见「文档提取」） |
 | [slack-gif-creator](runtime/skills/slack-gif-creator/SKILL.md) | 做 GIF 动图、表情包：缓动动画、渐变背景、颜色和大小优化、校验 | pillow、imageio、numpy |
 | [canvas-design](runtime/skills/canvas-design/SKILL.md) | 海报、封面、艺术画等静态设计，先写设计理念再用代码绘制，输出 PNG / PDF；自带 30 多款开源西文字体 | pillow、reportlab、matplotlib |
 | [theme-factory](runtime/skills/theme-factory/SKILL.md) | 10 套配色和字体主题，套到 PPT、Word、网页上，也能按描述生成新主题 | 无（纯文档） |
